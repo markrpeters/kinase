@@ -1,0 +1,6 @@
+name: search
+port: 8099
+owner: team-vega
+depends_on:
+  - cache
+log: logs/search.txt

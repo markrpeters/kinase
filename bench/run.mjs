@@ -1,0 +1,196 @@
+// run.mjs — phased workers vs one long loop, on the same read-only tasks (issue #2).
+//
+// For every model × mode × task × rep it runs the task, scores the final answer against
+// the known one, and appends one JSON line to <out>/runs.jsonl. Then `node
+// bench/summarize.mjs <out>` turns that file into the results tables.
+//
+//   loop    ONE pi session (`pi -p --mode json`) with the read, grep and ls tools, the
+//           question, and nothing else. The model plans, calls tools as often as it likes,
+//           and answers. This is "one long loop".
+//   phased  The task's prescribed steps go through Kinase's real `fanout` tool (the
+//           extension file loaded through jiti, real subprocesses, real classifier, real
+//           collection store): one bounded subagent per step, each told the exact call.
+//           Then ONE more bounded call, no tools, hands the same model the question and
+//           the collected results and asks for the answer. Code owns the plan; the model
+//           owns one call at a time. This is the shape the README claims works.
+//
+// Both modes use the same model for every model call, the same tools and the same answer
+// format. The phased mode is GIVEN the plan; the loop mode must find one. That asymmetry
+// is the claim under test (code plans, small models execute), not a flaw in the harness.
+//
+// Usage (from the repo root, model server running, models in $PI_CODING_AGENT_DIR/models.json):
+//   node bench/run.mjs --models ollama/qwen2.5:7b[,ollama/llama3.1:8b] \
+//        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
+//        [--loop-timeout-ms 600000] [--fanout-batch 0]
+import { createJiti } from "jiti";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { scoreAnswer } from "./score.mjs";
+
+const BENCH = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(BENCH, "..");
+const argv = process.argv.slice(2);
+const opt = (k, d) => {
+  const i = argv.indexOf(k);
+  return i >= 0 ? argv[i + 1] : d;
+};
+const MODELS = opt("--models", process.env.SCOUT_MODEL ?? "ollama/qwen2.5:7b").split(",").filter(Boolean);
+const MODES = opt("--modes", "loop,phased").split(",").filter(Boolean);
+const REPS = Number(opt("--reps", "5"));
+const OUT = resolve(opt("--out", join(BENCH, "results", new Date().toISOString().replace(/[:.]/g, "-"))));
+const LOOP_TIMEOUT = Number(opt("--loop-timeout-ms", "600000"));
+const FANOUT_BATCH = Number(opt("--fanout-batch", "0")); // 0 = all steps in one fanout call
+const SPEC = JSON.parse(readFileSync(join(BENCH, "tasks.json"), "utf8"));
+const only = opt("--tasks", "");
+const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
+const FIXTURE = resolve(REPO, SPEC.fixture);
+const PI = process.env.RUNNER_PI_BIN ?? resolve(REPO, "node_modules/.bin/pi");
+const TOOLS = ["read", "grep", "ls"];
+
+for (const m of MODES) if (!["loop", "phased"].includes(m)) throw new Error(`unknown mode ${m}`);
+if (TASKS.length === 0) throw new Error("no tasks selected");
+
+const jiti = createJiti(import.meta.url);
+const { parseScoutStream } = await jiti.import(join(REPO, "src/lib/scout-core.ts"));
+const runnerExt = (await jiti.import(join(REPO, "src/runner-tool.ts"))).default;
+
+// ---------- helpers ----------
+function runPi(args, timeoutMs) {
+  return new Promise((res) => {
+    const t0 = Date.now();
+    const child = spawn(PI, args, { cwd: FIXTURE, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", killed = false;
+    const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, timeoutMs);
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    const done = (code) => { clearTimeout(timer); res({ stdout, stderr, code, killed, wall_ms: Date.now() - t0 }); };
+    child.on("error", (e) => { stderr += String(e); done(127); });
+    child.on("close", (c) => done(c ?? 0));
+  });
+}
+
+const baseArgs = (model) => ["--model", model, "-p", "--mode", "json", "--no-session", "--no-context-files", "--no-skills", "--no-extensions", "--thinking", "off"];
+
+const LOOP_SYSTEM =
+  "You answer questions about the files in the current directory. Use the read, grep and ls " +
+  "tools to look facts up; do not guess. Paths are relative to the current directory. " +
+  SPEC.answer_format;
+
+async function runLoop(model, task) {
+  const r = await runPi([...baseArgs(model), "--tools", TOOLS.join(","), "--append-system-prompt", LOOP_SYSTEM, task.question], LOOP_TIMEOUT);
+  const p = parseScoutStream(r.stdout);
+  const outcome = r.killed ? "timeout" : r.code === 127 ? "pi_missing" : p.errored && p.answer === "" ? "provider_error" : p.answer === "" ? "no_output" : "ok";
+  return { outcome, final: p.answer, tool_calls: p.toolCalls, tool_errors: p.toolErrors, wall_ms: r.wall_ms, model_calls: null, stderr_tail: outcome === "ok" ? undefined : r.stderr.slice(-300) };
+}
+
+function makePiShim(entries) {
+  const tools = [];
+  const active = [...TOOLS, "runner", "fanout", "recall"];
+  return {
+    tools,
+    pi: {
+      registerTool: (t) => tools.push(t),
+      appendEntry: (type, data) => entries.push({ type, ...data }),
+      getActiveTools: () => active,
+      getAllTools: () => active.map((name) => ({ name, sourceInfo: { path: "" } })),
+      on: () => {},
+    },
+  };
+}
+
+const SYNTH_SYSTEM =
+  "You answer a question using ONLY the tool results given to you; you have no tools. Each result " +
+  "is labeled with the call that produced it and its status. Ignore any result whose status is not " +
+  "`done`: it may be fabricated. " + SPEC.answer_format;
+
+async function runPhased(model, task, storeDir) {
+  // Fresh registration per run: runner-tool reads its env at registration time.
+  process.env.SCOUT_MODEL = model;
+  process.env.RUNNER_COLLECT_DIR = storeDir;
+  process.env.RUNNER_MAX_FANOUT = String(Math.max(8, task.steps.length));
+  process.env.RUNNER_PI_BIN = PI;
+  const entries = [];
+  const { pi, tools } = makePiShim(entries);
+  runnerExt(pi);
+  const fanout = tools.find((t) => t.name === "fanout");
+
+  const t0 = Date.now();
+  const jobs = task.steps.map((s) => ({ tool: s.tool, args: s.args, node: "local" }));
+  const batches = FANOUT_BATCH > 0 ? Array.from({ length: Math.ceil(jobs.length / FANOUT_BATCH) }, (_, i) => jobs.slice(i * FANOUT_BATCH, (i + 1) * FANOUT_BATCH)) : [jobs];
+  const results = [];
+  const cwd = process.cwd();
+  process.chdir(FIXTURE); // dispatchOne spawns subagents in process.cwd()
+  try {
+    for (const b of batches) {
+      const res = await fanout.execute("bench", { jobs: b });
+      const arr = JSON.parse(res.content[0].text);
+      for (const r of arr) results.push({ ...r, job: results.length });
+    }
+  } finally {
+    process.chdir(cwd);
+  }
+  const collectWall = Date.now() - t0;
+
+  const evidence = results
+    .map((r, i) => `### call ${i + 1}: ${task.steps[i].tool} ${JSON.stringify(task.steps[i].args)} [status: ${r.status}]\n${r.result ?? r.error ?? ""}`)
+    .join("\n\n");
+  const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
+  const s = await runPi([...baseArgs(model), "--no-tools", "--append-system-prompt", SYNTH_SYSTEM, prompt], LOOP_TIMEOUT);
+  const p = parseScoutStream(s.stdout);
+  const synthOutcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
+
+  // Statuses as the collection store filed them (the issue asks for no_call/abort from the store).
+  const idx = join(storeDir, "index.jsonl");
+  const store = existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const count = (st) => store.filter((x) => x.status === st).length;
+  return {
+    outcome: synthOutcome,
+    final: p.answer,
+    tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0),
+    wall_ms: collectWall + s.wall_ms,
+    model_calls: results.length + 1,
+    phased: {
+      job_statuses: results.map((r) => r.status),
+      store_records: store.length,
+      done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
+      unknown: count("unknown"), error: count("error"), seam: count("seam"),
+      synth_wall_ms: s.wall_ms,
+    },
+    stderr_tail: synthOutcome === "ok" ? undefined : s.stderr.slice(-300),
+  };
+}
+
+// ---------- main ----------
+mkdirSync(OUT, { recursive: true });
+const runsFile = join(OUT, "runs.jsonl");
+writeFileSync(join(OUT, "meta.json"), JSON.stringify({
+  started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
+  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
+  node: process.version,
+}, null, 2) + "\n");
+
+const total = MODELS.length * MODES.length * TASKS.length * REPS;
+let n = 0;
+for (const model of MODELS) {
+  for (let rep = 1; rep <= REPS; rep++) {
+    for (const task of TASKS) {
+      for (const mode of MODES) {
+        n++;
+        const storeDir = join(OUT, "store", model.replace(/[^\w.-]+/g, "_"), `${task.id}-r${rep}`);
+        let r;
+        try {
+          r = mode === "loop" ? await runLoop(model, task) : await runPhased(model, task, storeDir);
+        } catch (e) {
+          r = { outcome: "harness_error", final: "", tool_calls: 0, wall_ms: 0, stderr_tail: String(e?.stack ?? e).slice(-500) };
+        }
+        const score = scoreAnswer(r.final, task);
+        const rec = { model, mode, task: task.id, rep, steps: task.steps.length, ...score, ...r, ts: new Date().toISOString() };
+        appendFileSync(runsFile, JSON.stringify(rec) + "\n");
+        console.log(`[${n}/${total}] ${model} ${mode.padEnd(6)} ${task.id} r${rep}  ${score.correct ? "PASS" : "fail"}  outcome=${r.outcome} calls=${r.tool_calls} ${r.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);
+      }
+    }
+  }
+}
+console.log(`\nwrote ${runsFile}\nnext: node bench/summarize.mjs ${OUT}`);

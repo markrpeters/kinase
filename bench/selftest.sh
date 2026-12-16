@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# selftest.sh — prove the benchmark harness end to end with NO real model.
+#
+# Starts bench/mock-llm.mjs (a scripted OpenAI-compatible server), points an isolated pi
+# agent dir at it, runs every task once per mode for two mock models, and checks that:
+#   - mock/oracle scores 100% in both modes (the tasks, tools, fixture and scorer agree);
+#   - mock/flaky's planted failures are caught: no_call and abort show up in the phased
+#     store, and the loop mode loses runs.
+# The numbers it prints are about the harness, never about any model.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PORT="${MOCK_LLM_PORT:-11999}"
+TMP="$(mktemp -d)"
+trap 'kill $MOCK 2>/dev/null || true; rm -rf "$TMP"' EXIT
+sed "s#127.0.0.1:11999#127.0.0.1:$PORT#" bench/mock-models.json > "$TMP/models.json"
+node bench/mock-llm.mjs --port "$PORT" 2> "$TMP/mock.log" &
+MOCK=$!
+for _ in $(seq 50); do grep -q listening "$TMP/mock.log" && break; sleep 0.1; done
+grep -q listening "$TMP/mock.log" || { echo "mock-llm did not start:"; cat "$TMP/mock.log"; exit 1; }
+export PI_CODING_AGENT_DIR="$TMP" PI_OFFLINE=1
+node bench/run.mjs --models mock/oracle,mock/flaky --reps "${REPS:-1}" --out "$TMP/out" > "$TMP/run.log"
+node bench/summarize.mjs "$TMP/out"
+node - "$TMP/out/runs.jsonl" <<'JS'
+const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
+const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
+const fails = [];
+for (const mode of ["loop", "phased"]) {
+  const o = of("mock/oracle", mode);
+  if (!o.length || !o.every((r) => r.correct)) fails.push(`oracle ${mode}: ${o.filter((r) => r.correct).length}/${o.length} correct, want all`);
+}
+const fp = of("mock/flaky", "phased");
+const sum = (k) => fp.reduce((a, r) => a + (r.phased?.[k] ?? 0), 0);
+if (sum("no_call") === 0) fails.push("flaky phased: no no_call recorded in the store");
+if (sum("abort") === 0) fails.push("flaky phased: no abort recorded in the store");
+const fl = of("mock/flaky", "loop");
+if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
+if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
+console.log("\nSELFTEST OK");
+JS

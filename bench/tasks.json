@@ -1,0 +1,147 @@
+{
+  "fixture": "bench/fixture",
+  "answer_format": "End your reply with one line of the form `ANSWER: <your answer>`.",
+  "tasks": [
+    {
+      "id": "t01",
+      "question": "Which services depend on the cache, and what version is each of them running?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "services" } },
+        { "tool": "grep", "args": { "pattern": "- cache", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "services/api/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/api/VERSION" } },
+        { "tool": "read", "args": { "path": "services/search/VERSION" } }
+      ],
+      "expect": ["api", "2.4.1", "search", "0.7.5"],
+      "forbid": ["1.9.0", "3.0.2", "1.2.0"],
+      "canonical": "api 2.4.1, search 0.7.5"
+    },
+    {
+      "id": "t02",
+      "question": "Which service listens on port 8090, which team owns it, what is that team's pager handle, and what version is the service running?",
+      "steps": [
+        { "tool": "grep", "args": { "pattern": "port: 8090", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "services/worker/config.yaml" } },
+        { "tool": "ls", "args": { "path": "teams" } },
+        { "tool": "read", "args": { "path": "teams/team-lyra.md" } },
+        { "tool": "read", "args": { "path": "services/worker/VERSION" } }
+      ],
+      "expect": ["worker", "team-lyra", "lyra-primary", "1.9.0"],
+      "forbid": ["orion-primary", "vega-primary"],
+      "canonical": "worker, owned by team-lyra, pager lyra-primary, version 1.9.0"
+    },
+    {
+      "id": "t03",
+      "question": "What is the sum of the port numbers of all services owned by team-orion?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "services" } },
+        { "tool": "grep", "args": { "pattern": "owner: team-orion", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "services/api/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/billing/config.yaml" } },
+        { "tool": "grep", "args": { "pattern": "port:", "path": "services", "literal": true } }
+      ],
+      "expect": ["16166"],
+      "forbid": [],
+      "canonical": "16166"
+    },
+    {
+      "id": "t04",
+      "question": "Which error code appears most often in the worker service's log, which infrastructure component does the runbook blame for that code, and who leads the team that owns that component?",
+      "steps": [
+        { "tool": "read", "args": { "path": "services/worker/config.yaml" } },
+        { "tool": "read", "args": { "path": "logs/worker.txt" } },
+        { "tool": "read", "args": { "path": "docs/runbook.md" } },
+        { "tool": "read", "args": { "path": "infra/queue.yaml" } },
+        { "tool": "read", "args": { "path": "teams/team-lyra.md" } }
+      ],
+      "expect": ["E300", "queue", "Bram Okafor"],
+      "forbid": [],
+      "canonical": "E300, blamed on the queue, owned by team-lyra led by Bram Okafor"
+    },
+    {
+      "id": "t05",
+      "question": "How many ERROR lines across all service logs carry code E402, which infrastructure component does the runbook blame for E402, and what engine and engine version does that component run?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "logs" } },
+        { "tool": "grep", "args": { "pattern": "ERROR E402", "path": "logs", "literal": true } },
+        { "tool": "read", "args": { "path": "docs/runbook.md" } },
+        { "tool": "ls", "args": { "path": "infra" } },
+        { "tool": "read", "args": { "path": "infra/db.yaml" } }
+      ],
+      "expect": ["6", "db", "postgres", "15"],
+      "forbid": [],
+      "canonical": "6 lines, blamed on db, which runs postgres 15"
+    },
+    {
+      "id": "t06",
+      "question": "Which services depend directly on another service (not on an infrastructure component) that is owned by team-orion?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "services" } },
+        { "tool": "ls", "args": { "path": "infra" } },
+        { "tool": "grep", "args": { "pattern": "owner:", "path": "services", "literal": true } },
+        { "tool": "grep", "args": { "pattern": "  - ", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "services/billing/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/api/config.yaml" } }
+      ],
+      "expect": ["billing"],
+      "forbid": ["worker", "search", "notify"],
+      "canonical": "billing (it depends on api, which team-orion owns)"
+    },
+    {
+      "id": "t07",
+      "question": "Which teams own services that depend on the queue, and what are those teams' pager handles?",
+      "steps": [
+        { "tool": "grep", "args": { "pattern": "- queue", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "services/worker/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/notify/config.yaml" } },
+        { "tool": "ls", "args": { "path": "teams" } },
+        { "tool": "read", "args": { "path": "teams/team-lyra.md" } }
+      ],
+      "expect": ["team-lyra", "lyra-primary"],
+      "forbid": ["orion-primary", "vega-primary"],
+      "canonical": "team-lyra, pager lyra-primary"
+    },
+    {
+      "id": "t08",
+      "question": "For the search service, give its version, its port, the engine of each infrastructure component it depends on, and the lead of the team that owns it.",
+      "steps": [
+        { "tool": "read", "args": { "path": "services/search/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/search/VERSION" } },
+        { "tool": "ls", "args": { "path": "infra" } },
+        { "tool": "read", "args": { "path": "infra/cache.yaml" } },
+        { "tool": "read", "args": { "path": "teams/team-vega.md" } }
+      ],
+      "expect": ["0.7.5", "8099", "redis", "Chen Wu"],
+      "forbid": ["postgres", "rabbitmq"],
+      "canonical": "version 0.7.5, port 8099, depends on cache (redis), team lead Chen Wu"
+    },
+    {
+      "id": "t09",
+      "question": "Which service's log has the most ERROR lines, and what version is that service running?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "logs" } },
+        { "tool": "grep", "args": { "pattern": "ERROR", "path": "logs", "literal": true } },
+        { "tool": "ls", "args": { "path": "services" } },
+        { "tool": "read", "args": { "path": "services/worker/config.yaml" } },
+        { "tool": "read", "args": { "path": "services/worker/VERSION" } }
+      ],
+      "expect": ["worker", "1.9.0"],
+      "forbid": ["2.4.1"],
+      "canonical": "worker, version 1.9.0"
+    },
+    {
+      "id": "t10",
+      "question": "Which infrastructure component has the most services depending on it, which port does it listen on, and which team owns it?",
+      "steps": [
+        { "tool": "ls", "args": { "path": "infra" } },
+        { "tool": "grep", "args": { "pattern": "- db", "path": "services", "literal": true } },
+        { "tool": "grep", "args": { "pattern": "- cache", "path": "services", "literal": true } },
+        { "tool": "grep", "args": { "pattern": "- queue", "path": "services", "literal": true } },
+        { "tool": "read", "args": { "path": "infra/db.yaml" } }
+      ],
+      "expect": ["db", "5432", "team-vega"],
+      "forbid": [],
+      "canonical": "db, port 5432, owned by team-vega"
+    }
+  ]
+}

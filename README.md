@@ -24,6 +24,10 @@ one slot: make the call, report it, say `DONE` or `ABORT`. The orchestrator make
 gets per-job results back, and never has to take a small model's word for anything: status
 is read from the subprocess event stream, and a `DONE` with zero tool calls is `no_call`.
 
+That premise is not yet measured here. [`bench/`](bench/README.md) holds a benchmark that
+compares phased workers with one long loop on the same tasks; it has no real-model results
+yet ([bench/RESULTS.md](bench/RESULTS.md)).
+
 ## Architecture
 
 ```mermaid

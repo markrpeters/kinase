@@ -1,0 +1,81 @@
+# Benchmark: phased workers vs one long loop
+
+Kinase rests on one claim (see the top-level README, "The idea"): a small local model
+fails at open-ended multi-step work, but succeeds when code hands it one prescribed call
+at a time. This directory measures that claim instead of asserting it (issue #2).
+
+Results so far: [RESULTS.md](RESULTS.md).
+
+## What it compares
+
+Ten read-only tasks over a fixed, made-up service fleet in `fixture/` (services, infra,
+teams, logs, a runbook). Each task has a known answer and a 5- or 6-step prescribed plan of
+`read`, `grep` and `ls` calls (`tasks.json`). Every task is run in two modes, with the same
+model for every model call:
+
+| mode | what the model gets | who plans |
+|---|---|---|
+| `loop` | One `pi -p` session with the `read`, `grep` and `ls` tools and the question. It calls tools as often as it likes, then answers. | the model |
+| `phased` | Kinase's real `fanout` tool runs the plan: one bounded subagent per step, each told the exact call, statuses filed to the collection store. Then one more bounded call with no tools gets the question and the collected results and answers. | code |
+
+The phased mode is given the plan and the loop mode is not. That asymmetry is the claim
+under test (code owns the plan, the small model owns one call), not a flaw in the
+harness: the benchmark asks whether that division of labour turns a model that cannot
+finish a multi-step task into one that can.
+
+Scoring (`score.mjs`): a run is **correct** when the reply's last `ANSWER:` line contains
+every expected token (whole tokens, any case) and none of the forbidden ones. **Lenient**
+also accepts the tokens anywhere in the reply, so a format slip shows up as such.
+For the phased mode the `no_call`, `abort` and other subagent statuses are read back from
+each run's collection store, as the issue asks.
+
+## Running it against real models
+
+Needs what the main README's demo needs: Node ≥ 22.19, `npm ci && npm run setup`, an
+Ollama (or other OpenAI-compatible) server, and `config/models.json` merged into
+`~/.pi/agent/models.json` (or point `PI_CODING_AGENT_DIR` at a directory holding it).
+
+```bash
+ollama pull qwen2.5:7b && ollama pull llama3.1:8b
+node bench/run.mjs --models ollama/qwen2.5:7b,ollama/llama3.1:8b --reps 5 \
+     --out bench/results/$(date +%Y-%m-%d)-qwen-llama
+node bench/summarize.mjs bench/results/<that dir> > bench/results/<that dir>/summary.md
+```
+
+The issue's cheapest test is 10 tasks × 5 reps × 2 modes = 100 runs per model. One model
+makes about 300 subagent calls in the phased mode (51 steps × 5 reps, plus 50 answer
+calls) and 50 open-ended sessions in the loop mode. At the demo's ~6 s per subagent call
+on a GPU that is roughly an hour per model; on CPU only, expect many times that.
+
+Options: `--modes loop|phased`, `--tasks t01,t02`, `--reps N`, `--loop-timeout-ms`
+(default 600000; a loop that has not answered by then counts as a timeout and a failure),
+`--fanout-batch N` (split a task's steps into fanout calls of N, for a server that
+serialises requests anyway). `runs.jsonl` holds one record per run, including the final
+reply, so every score can be re-checked by hand.
+
+## Testing the harness with no model
+
+```bash
+bash bench/selftest.sh      # or: just bench-selftest
+```
+
+`mock-llm.mjs` is a scripted OpenAI-compatible server, not a model. `mock/oracle` always
+makes the prescribed call and gives the right answer; `mock/flaky` plants repeatable
+failures (echoing a call as text, typing ABORT, stopping early with a wrong answer,
+looping until the turn cap). The self-test checks that the oracle scores 100% in both
+modes, so the tasks, real tools, fixture and scorer agree, and that the flaky model's
+failures are caught. Its numbers describe the harness, never a model.
+
+`test/run-bench-score.mjs` (part of `npm test`) checks the scorer and that every task's
+canonical answer scores correct against itself.
+
+## Files
+
+| file | role |
+|---|---|
+| `tasks.json` | the ten tasks: question, prescribed steps, expected and forbidden tokens |
+| `fixture/` | the fixed tree the tasks read; do not edit without re-checking every answer |
+| `run.mjs` | runs model × mode × task × rep, writes `runs.jsonl` and per-run stores |
+| `score.mjs` | strict and lenient scoring |
+| `summarize.mjs` | Markdown tables from `runs.jsonl` |
+| `mock-llm.mjs`, `mock-models.json`, `selftest.sh` | the no-model self-test |
