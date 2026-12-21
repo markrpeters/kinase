@@ -1,23 +1,74 @@
 # Results
 
-## Status: no real-model results yet
+## 2026-12-21: qwen3.5 9B and lfm2 1.2B on llama.cpp
 
-The benchmark has **not** been run against a real model. The environment that built it
-(a cloud container, 4 CPU cores, 15 GB RAM, no GPU) could not download any model: the
-Ollama registry and Hugging Face were both refused by its network policy, and it has no
-Ollama install. So there are no completion rates for `qwen2.5:7b` or `llama3.1:8b` here,
-and the README's claim stays unmeasured until someone runs `bench/run.mjs` on a machine
-with a model server; the steps for llama.cpp are in [README.md](README.md#running-it-against-real-models-llamacpp).
+**Setup.** One Ubuntu PC running llama.cpp's `llama-server` (build b11027) as a service in
+router mode, one model loaded at a time. Harness at commit `b13e7b5`, 10 tasks × 5 reps ×
+2 modes = 100 runs per model. The models are the ones that server already had:
+`qwen3.5_9b-UD-Q4_K_XL` and `lfm2-1.2b-tool_q8_0`. Issue #2 planned `qwen2.5:7b` and
+`llama3.1:8b`; those were not on the server and were not run.
 
-Not measured yet, specifically:
+**Scoring.** The runs were scored as they ran, then scored again by `rescore.mjs` after
+three scorer fixes found while reading these runs (a leading `v` on versions, hyphen vs
+space in team names, an answer written on the line below a bare `ANSWER:`). The fixes are
+applied to both modes alike; the rescored column is the one to quote.
 
-- success rate per mode for `qwen2.5:7b` (n = 50 per mode planned) and `llama3.1:8b`;
-- `no_call` and `abort` rates of real subagents in the phased mode;
-- how often a real long loop runs away, stops early or never writes an `ANSWER:` line;
-- wall time per mode on real hardware.
+| model | mode | n | correct as run | correct rescored | rescored rate | 95% CI | lenient | mean tool calls | mean wall |
+|---|---|---|---|---|---|---|---|---|---|
+| qwen3.5 9B | loop | 50 | 46 | 49 | **98%** | 90–100% | 98% | 14.1 | 16.0 s |
+| qwen3.5 9B | phased | 50 | 43 | 46 | **92%** | 81–97% | 98% | 5.1 | 18.0 s |
+| lfm2 1.2B | loop | 50 | 0 | 0 | **0%** | 0–7% | 0% | 0.1 | 0.9 s |
+| lfm2 1.2B | phased | 50 | 16 | 18 | **36%** | 24–50% | 48% | 5.1 | 2.9 s |
 
-The talk figures that motivated this (about 85% for 10 short phases against about 29% for
-one long loop on a 120-step task) remain the speaker's and are not reproduced here.
+Phased subagent statuses from the collection store (255 calls per model):
+
+| model | done | abort | unknown | tool_error | no_call | runs with every step done |
+|---|---|---|---|---|---|---|
+| qwen3.5 9B | 99% | 0% | 1% | 0% | 0% | 48 / 50 |
+| lfm2 1.2B | 38% | 20% | 42% | 1% | 0% | 0 / 50 |
+
+Full tables and every run's final reply: `results/2026-12-21-qwen3.5-9b/` and
+`results/2026-12-21-lfm2-1.2b/` (`summary.md`, `runs.jsonl`, `rescored/runs.jsonl`). In the 1.2B
+model's replies, one absolute path it echoed was replaced with `<repo>`, and the email
+addresses and IP addresses it invented were replaced with `<email>` and `<ip>`, so the
+repository's identifier scan passes. No score depends on them.
+
+### What it says
+
+- **The 9B model does not need phasing on these tasks.** It finished the open loop 49 of
+  50 times, using about 14 tool calls for a 5–6 step task. Phased mode was no better (46
+  of 50; the intervals overlap). Of its 4 phased misses, 3 were right answers that left
+  out the `ANSWER:` line and 1 miscounted error lines.
+- **The 1.2B model only works when code owns the plan.** In the open loop it never got
+  started: in 44 of 50 runs it made no tool call, and in most of those it replied that it
+  had no tool for the job and asked for the files instead; in the other 6 it made one call and then invented
+  facts (port 8080, version 1.2.3). A saved raw stream of one such run (t01, at `fe55299`)
+  shows one plain-text reply that ends normally, with no tool call attempted and nothing
+  hidden in a reasoning field, so this is the model's behaviour, not a serving fault. Given the same tasks as prescribed calls, it went from
+  0 of 50 to 18 of 50. That is the README's claim, measured for this model.
+- **But 36% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
+  prescribed calls came back `done`. Many misses are in the answer step itself: sums and
+  counts done wrong (8081 + 8085 given as 8024) and the wrong item picked.
+- **The talk's figures are not reproduced.** These tasks are 5–6 steps, not 120, and the
+  9B model barely needed help. The claim's effect shows up at 1.2B, not at 9B.
+
+### A flaw in the harness that understates the phased score
+
+The phased answer step is told to ignore any result whose status is not `done`, because a
+`no_call` result is fabricated. But `unknown` (the call ran, no closing `DONE` line) and
+an `abort` after a call still carry the tool's real output, which the runner lifts
+verbatim. For the 1.2B model 62% of steps were `abort` or `unknown` and no run had every
+step `done`, so its answer step was told to throw most of its real evidence away. Its 36%
+is therefore a floor. How much it moves can't be sized from `runs.jsonl` alone; the
+per-run collection stores would show which of those steps made the call.
+
+### Not measured
+
+- `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
+- Why the 1.2B model's prescribed calls ended `abort` or `unknown` (the stores were not
+  shared).
+- The phased score with an answer step that keeps real tool output from non-`done` steps.
+- Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)
 
@@ -39,14 +90,6 @@ after 2 calls with a wrong answer.
 
 What this shows: the tasks, fixture, tools and scorer agree (the oracle scores 100% in both
 modes, every prescribed step returned its file or matches without error, and every grep
-step's stored output was checked by hand), and planted failures are caught and counted. What it does **not** show: the
-flaky model's phased score is high only because the stand-in's answer step ignores the
-evidence it is given. A real model's answer step depends on that evidence, so these rows
-say nothing about real models.
-
-## When real runs exist
-
-Add one section per run with: date, machine (GPU or CPU), model server and version, the
-`summarize.mjs` tables, and the run directory (`bench/results/<run>/runs.jsonl`). Then
-the top-level README can cite the measured rates instead of asserting the claim, which is
-the issue's "done when".
+step's stored output was checked by hand), and planted failures are caught and counted.
+The flaky model's phased score is high only because the stand-in's answer step ignores the
+evidence it is given, so these rows say nothing about real models.

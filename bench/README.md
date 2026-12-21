@@ -54,6 +54,12 @@ id in the request, so the id only labels the results: keep it matching the file 
 `--parallel 1` keeps each request's context at the full `--ctx-size` (llama-server splits
 it across slots); the phased mode's concurrent jobs simply queue.
 
+**Router mode.** If `llama-server` runs as a router over many models (one service, a
+models directory) with autoload off, load the model before the run with
+`curl -X POST http://127.0.0.1:<port>/models/load -d '{"model":"<id>"}'`, take the exact
+ids from `GET /v1/models`, and set `baseUrl` and the model ids in `models.json` to match.
+Load the next model the same way before its run. The 2026-12-21 results ran this way.
+
 pi's built-in `llama.cpp/<id>` provider (configured with `/login llama.cpp` or
 `LLAMA_BASE_URL`) should also work: `run.mjs` loads it back for its own calls the way the
 runner does for subagents. That route has not been tried against a real server yet.

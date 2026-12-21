@@ -23,7 +23,8 @@ export function extractAnswer(text) {
   const lines = String(text ?? "").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = lines[i].replace(/[*_`]/g, "").match(/^\s*(?:final\s+)?answer\s*:\s*(.*)$/i);
-    if (m) return m[1].trim();
+    // "ANSWER:" alone on its line with the answer below it counts: take the text after it.
+    if (m) return m[1].trim() || lines.slice(i + 1).join(" ").replace(/[*_`]/g, "").trim();
   }
   return null;
 }

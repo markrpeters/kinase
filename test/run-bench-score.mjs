@@ -12,6 +12,7 @@ const check = (name, cond) => {
 const t = { expect: ["api", "2.4.1", "search", "0.7.5"], forbid: ["1.9.0"] };
 check("score: all tokens on the ANSWER line -> correct", scoreAnswer("blah\nANSWER: api 2.4.1, search 0.7.5", t).correct === true);
 check("score: bold markdown ANSWER line accepted", scoreAnswer("**Answer:** api (2.4.1) and search (0.7.5)", t).correct === true);
+check("score: bare ANSWER: line takes the text below it", scoreAnswer("ANSWER:\napi 2.4.1 and search 0.7.5", t).correct === true);
 check("score: last ANSWER line wins", extractAnswer("ANSWER: x\nmore\nANSWER: y") === "y");
 check("score: missing token -> wrong", scoreAnswer("ANSWER: api 2.4.1", t).correct === false);
 check("score: forbidden token -> wrong", scoreAnswer("ANSWER: api 2.4.1, search 0.7.5, worker 1.9.0", t).correct === false);
