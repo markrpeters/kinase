@@ -22,6 +22,9 @@ node bench/run.mjs --models mock/oracle,mock/flaky --reps "${REPS:-1}" --out "$T
 node bench/summarize.mjs "$TMP/out"
 # hybrid: flaky workers, oracle answer step (phased only)
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --out "$TMP/hybrid" > "$TMP/hybrid.log"
+# the same hybrid in two passes (workers first, then every answer step), for one-model servers
+node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
+node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
 node - "$TMP/out/runs.jsonl" <<'JS'
 const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
 const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
@@ -46,6 +49,9 @@ const hy = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.js
 if (!hy.length || !hy.every((r) => r.phased?.answer_model === "mock/oracle" && r.model === "mock/flaky")) fails.push("hybrid: answer model not recorded as mock/oracle with mock/flaky workers");
 if (!hy.every((r) => r.correct)) fails.push(`hybrid: ${hy.filter((r) => r.correct).length}/${hy.length} correct, want all (the oracle answers)`);
 if (hy.reduce((a, r) => a + (r.phased?.no_call ?? 0) + (r.phased?.abort ?? 0), 0) === 0) fails.push("hybrid: workers were not the flaky model");
+const tp = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/twopass/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (tp.length !== 10 || tp.some((r) => r.outcome !== "ok" || r.phased?.pending || r.phased?.answer_pass !== "deferred")) fails.push("two-pass: not every answer step ran in the second pass");
+if (!tp.every((r) => r.correct && r.phased?.answer_model === "mock/oracle")) fails.push(`two-pass: ${tp.filter((r) => r.correct).length}/${tp.length} correct with the oracle answering, want all`);
 if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
 console.log("\nSELFTEST OK");
 JS

@@ -81,7 +81,11 @@ reproduces the 2026-12-21 runs, where only `done` results were used.
 the workers, for example 1.2B workers with a 9B answer step; the summary shows it as its own
 row, `phased (answer: <model>)`. On a router-mode `llama-server`, load both models first and
 check `GET /models` shows both as loaded: with autoload off, a request to a model that was
-unloaded to make room fails instead of waiting. `runs.jsonl` holds one record per run, including the final
+unloaded to make room fails instead of waiting. A server that holds one model at a time (router
+`--models-max 1`) can run the hybrid in two passes instead: load the worker model and run
+with `--defer-answer` (workers only; each answer prompt is stored), then load the answer
+model and run `node bench/run.mjs --answer-pass <out dir>`, which runs and scores every
+pending answer step and keeps the workers-only file as `runs.workers.jsonl`. `runs.jsonl` holds one record per run, including the final
 reply, so every score can be re-checked by hand.
 
 ## Testing the harness with no model

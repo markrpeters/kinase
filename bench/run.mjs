@@ -23,6 +23,7 @@
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
 //        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams] [--answer-step 2]
 //        [--answer-model provider/id]   (phased only: a different model for the answer step)
+//        [--defer-answer]  then  node bench/run.mjs --answer-pass <out>   (two-pass hybrid)
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -37,8 +38,13 @@ const opt = (k, d) => {
   const i = argv.indexOf(k);
   return i >= 0 ? argv[i + 1] : d;
 };
+// Two-pass hybrid, for a server that holds one model at a time: --defer-answer runs only
+// the phased workers and stores each answer prompt; then, with the answer model loaded,
+// --answer-pass <dir> runs every pending answer step and scores it.
+const DEFER_ANSWER = argv.includes("--defer-answer");
+const ANSWER_PASS = opt("--answer-pass", "");
 const MODELS = opt("--models", process.env.SCOUT_MODEL ?? "").split(",").filter(Boolean);
-if (MODELS.length === 0) throw new Error("name the model(s): --models provider/id[,provider/id]");
+if (MODELS.length === 0 && !ANSWER_PASS) throw new Error("name the model(s): --models provider/id[,provider/id]");
 const MODES = opt("--modes", "loop,phased").split(",").filter(Boolean);
 const REPS = Number(opt("--reps", "5"));
 const OUT = resolve(opt("--out", join(BENCH, "results", new Date().toISOString().replace(/[:.]/g, "-"))));
@@ -187,33 +193,70 @@ async function runPhased(model, task, storeDir) {
   const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
   const synthSystem = ANSWER_STEP === 1 ? SYNTH_SYSTEM_V1 : SYNTH_SYSTEM_V2;
   const answerModel = ANSWER_MODEL || model;
+  const count = (st) => store.filter((x) => x.status === st).length;
+  const phasedInfo = {
+    job_statuses: results.map((r) => r.status),
+    store_records: store.length,
+    done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
+    unknown: count("unknown"), error: count("error"), seam: count("seam"),
+    answer_step: ANSWER_STEP,
+    answer_model: answerModel,
+    steps_with_output: ANSWER_STEP === 2 ? usable : null,
+  };
+  const workers = { tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0), model_calls: results.length + 1 };
+  if (DEFER_ANSWER) {
+    return { outcome: "answer_pending", final: "", ...workers, wall_ms: collectWall, phased: { ...phasedInfo, synth_wall_ms: null, pending: { system: synthSystem, prompt } } };
+  }
   const s = await runPi([...baseArgs(answerModel), "--no-tools", "--append-system-prompt", synthSystem, prompt], LOOP_TIMEOUT);
   saveStream("phased-answer", s);
   const p = parseScoutStream(s.stdout);
   const synthOutcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
 
-  const count = (st) => store.filter((x) => x.status === st).length;
   return {
     outcome: synthOutcome,
     final: p.answer,
-    tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0),
+    ...workers,
     wall_ms: collectWall + s.wall_ms,
-    model_calls: results.length + 1,
-    phased: {
-      job_statuses: results.map((r) => r.status),
-      store_records: store.length,
-      done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
-      unknown: count("unknown"), error: count("error"), seam: count("seam"),
-      synth_wall_ms: s.wall_ms,
-      answer_step: ANSWER_STEP,
-      answer_model: answerModel,
-      steps_with_output: ANSWER_STEP === 2 ? usable : null,
-    },
+    phased: { ...phasedInfo, synth_wall_ms: s.wall_ms },
     stderr_tail: synthOutcome === "ok" ? undefined : s.stderr.slice(-300),
   };
 }
 
+// ---------- second pass: run every deferred answer step ----------
+if (ANSWER_PASS) {
+  const dir = resolve(ANSWER_PASS);
+  const file = join(dir, "runs.jsonl");
+  const recs = readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const pending = recs.filter((r) => r.outcome === "answer_pending");
+  if (pending.length === 0) throw new Error(`no pending answer steps in ${file}`);
+  writeFileSync(join(dir, "runs.workers.jsonl"), recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const tasksById = new Map(SPEC.tasks.map((t) => [t.id, t]));
+  let i = 0;
+  for (const r of pending) {
+    i++;
+    const task = tasksById.get(r.task);
+    const answerModel = ANSWER_MODEL || r.phased.answer_model;
+    CURRENT = { model: r.model, task: r.task, rep: r.rep };
+    const s = await runPi([...baseArgs(answerModel), "--no-tools", "--append-system-prompt", r.phased.pending.system, r.phased.pending.prompt], LOOP_TIMEOUT);
+    saveStream("phased-answer", s);
+    const p = parseScoutStream(s.stdout);
+    const outcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
+    const score = scoreAnswer(p.answer, task);
+    const { pending: _drop, ...phased } = r.phased;
+    Object.assign(r, score, {
+      outcome, final: p.answer, wall_ms: r.wall_ms + s.wall_ms,
+      phased: { ...phased, answer_model: answerModel, synth_wall_ms: s.wall_ms, answer_pass: "deferred" },
+      stderr_tail: outcome === "ok" ? undefined : s.stderr.slice(-300),
+    });
+    console.log(`[${i}/${pending.length}] answer ${answerModel} ${r.task} r${r.rep}  ${score.correct ? "PASS" : "fail"}  outcome=${outcome} ${s.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);
+  }
+  writeFileSync(file, recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  console.log(`\nwrote ${file} (workers-only copy kept in runs.workers.jsonl)\nnext: node bench/summarize.mjs ${dir}`);
+  process.exit(0);
+}
+
 // ---------- main ----------
+if (DEFER_ANSWER && !MODES.every((m) => m === "phased")) throw new Error("--defer-answer needs --modes phased");
 mkdirSync(OUT, { recursive: true });
 const runsFile = join(OUT, "runs.jsonl");
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
@@ -240,7 +283,7 @@ for (const model of MODELS) {
         const score = scoreAnswer(r.final, task);
         const rec = { model, mode, task: task.id, rep, steps: task.steps.length, ...score, ...r, ts: new Date().toISOString() };
         appendFileSync(runsFile, JSON.stringify(rec) + "\n");
-        console.log(`[${n}/${total}] ${model} ${mode.padEnd(6)} ${task.id} r${rep}  ${score.correct ? "PASS" : "fail"}  outcome=${r.outcome} calls=${r.tool_calls} ${r.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);
+        console.log(`[${n}/${total}] ${model} ${mode.padEnd(6)} ${task.id} r${rep}  ${r.outcome === "answer_pending" ? "pending" : score.correct ? "PASS" : "fail"}  outcome=${r.outcome} calls=${r.tool_calls} ${r.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);
       }
     }
   }
