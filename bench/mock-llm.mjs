@@ -9,7 +9,8 @@
 //   oracle  always does the right thing: makes the prescribed call, answers correctly.
 //   flaky   fails on purpose, seeded and repeatable, so the scorer and the status
 //           counters are shown to catch failures: as a runner it sometimes echoes the
-//           call as text without calling (-> no_call) or types ABORT; in a long loop it
+//           call as text without calling (-> no_call), types ABORT, or calls but drops
+//           the DONE line (-> unknown); in a long loop it
 //           sometimes stops early with a wrong answer or keeps calling until the turn cap.
 //
 //   node bench/mock-llm.mjs [--port 11999] [--tasks bench/tasks.json] [--fail-rate 0.3]
@@ -64,6 +65,9 @@ function decide(body) {
       if (flaky && r < FAIL) return { text: "I cannot run this tool with these arguments.\nABORT arguments look wrong" };
       return { call: { name: tool, args: argsJson } };
     }
+    // flaky: sometimes reports the real result but forgets the DONE line (-> unknown)
+    const r2 = rand(`runner2|${model}|${tool}|${argsJson}|${nth(`r2|${model}|${tool}|${argsJson}`)}`);
+    if (flaky && r2 < FAIL / 2) return { text: `${textOf(toolMsgs[toolMsgs.length - 1])}` };
     return { text: `${textOf(toolMsgs[toolMsgs.length - 1])}\nDONE` };
   }
 

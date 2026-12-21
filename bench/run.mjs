@@ -21,7 +21,7 @@
 // Usage (from the repo root, model server running, models in $PI_CODING_AGENT_DIR/models.json):
 //   node bench/run.mjs --models llamacpp/qwen2.5-7b-instruct \
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
-//        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams]
+//        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams] [--answer-step 2]
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -44,6 +44,12 @@ const OUT = resolve(opt("--out", join(BENCH, "results", new Date().toISOString()
 const LOOP_TIMEOUT = Number(opt("--loop-timeout-ms", "600000"));
 const FANOUT_BATCH = Number(opt("--fanout-batch", "0")); // 0 = all steps in one fanout call
 const KEEP_STREAMS = argv.includes("--keep-streams"); // save each pi session's raw NDJSON stream for diagnosis
+// Phased answer step. 1 = as run on 2026-12-21: only `done` results were usable, so real
+// output from steps that ended `unknown` or `abort` after a successful call was thrown away.
+// 2 (default) = a result is usable whenever the runner lifted real tool output for it,
+// whatever status line the worker typed; no_call / failed calls carry nothing.
+const ANSWER_STEP = Number(opt("--answer-step", "2"));
+if (![1, 2].includes(ANSWER_STEP)) throw new Error("--answer-step must be 1 or 2");
 const SPEC = JSON.parse(readFileSync(join(BENCH, "tasks.json"), "utf8"));
 const only = opt("--tasks", "");
 const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
@@ -114,10 +120,14 @@ function makePiShim(entries) {
   };
 }
 
-const SYNTH_SYSTEM =
+const SYNTH_SYSTEM_V1 =
   "You answer a question using ONLY the tool results given to you; you have no tools. Each result " +
   "is labeled with the call that produced it and its status. Ignore any result whose status is not " +
   "`done`: it may be fabricated. " + SPEC.answer_format;
+const SYNTH_SYSTEM_V2 =
+  "You answer a question using ONLY the tool results given to you; you have no tools. Each result " +
+  "is labeled with the call that produced it. A result marked `output` is the tool's real, verbatim " +
+  "output. A result marked `no output` carries nothing: answer from the others. " + SPEC.answer_format;
 
 async function runPhased(model, task, storeDir) {
   // Fresh registration per run: runner-tool reads its env at registration time.
@@ -147,18 +157,36 @@ async function runPhased(model, task, storeDir) {
   }
   const collectWall = Date.now() - t0;
 
+  // Statuses and verbatim output as the collection store filed them (the issue asks for
+  // no_call/abort from the store; answer step 2 reads its evidence from here too).
+  const idx = join(storeDir, "index.jsonl");
+  const store = existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const recFor = (step) => store.find((x) => x.tool === step.tool && JSON.stringify(x.args) === JSON.stringify(step.args));
+  // The store keeps scout_note only when the runner lifted real tool output from the stream.
+  const realOutput = (rec) => {
+    if (!rec || rec.scout_note === undefined) return null;
+    if (rec.result !== undefined) return rec.result;
+    return rec.result_ref ? readFileSync(join(storeDir, rec.result_ref), "utf8") : null;
+  };
+  let usable = 0;
   const evidence = results
-    .map((r, i) => `### call ${i + 1}: ${task.steps[i].tool} ${JSON.stringify(task.steps[i].args)} [status: ${r.status}]\n${r.result ?? r.error ?? ""}`)
+    .map((r, i) => {
+      const step = task.steps[i];
+      const head = `### call ${i + 1}: ${step.tool} ${JSON.stringify(step.args)}`;
+      if (ANSWER_STEP === 1) return `${head} [status: ${r.status}]\n${r.result ?? r.error ?? ""}`;
+      const out = realOutput(recFor(step));
+      if (out === null) return `${head} [no output]`;
+      usable++;
+      return `${head} [output]\n${out}`;
+    })
     .join("\n\n");
   const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
-  const s = await runPi([...baseArgs(model), "--no-tools", "--append-system-prompt", SYNTH_SYSTEM, prompt], LOOP_TIMEOUT);
+  const synthSystem = ANSWER_STEP === 1 ? SYNTH_SYSTEM_V1 : SYNTH_SYSTEM_V2;
+  const s = await runPi([...baseArgs(model), "--no-tools", "--append-system-prompt", synthSystem, prompt], LOOP_TIMEOUT);
   saveStream("phased-answer", s);
   const p = parseScoutStream(s.stdout);
   const synthOutcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
 
-  // Statuses as the collection store filed them (the issue asks for no_call/abort from the store).
-  const idx = join(storeDir, "index.jsonl");
-  const store = existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   const count = (st) => store.filter((x) => x.status === st).length;
   return {
     outcome: synthOutcome,
@@ -172,6 +200,8 @@ async function runPhased(model, task, storeDir) {
       done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
       unknown: count("unknown"), error: count("error"), seam: count("seam"),
       synth_wall_ms: s.wall_ms,
+      answer_step: ANSWER_STEP,
+      steps_with_output: ANSWER_STEP === 2 ? usable : null,
     },
     stderr_tail: synthOutcome === "ok" ? undefined : s.stderr.slice(-300),
   };
@@ -182,7 +212,7 @@ mkdirSync(OUT, { recursive: true });
 const runsFile = join(OUT, "runs.jsonl");
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
   started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
-  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
+  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
   node: process.version,
 }, null, 2) + "\n");
 

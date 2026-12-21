@@ -59,15 +59,19 @@ The phased answer step is told to ignore any result whose status is not `done`, 
 an `abort` after a call still carry the tool's real output, which the runner lifts
 verbatim. For the 1.2B model 62% of steps were `abort` or `unknown` and no run had every
 step `done`, so its answer step was told to throw most of its real evidence away. Its 36%
-is therefore a floor. How much it moves can't be sized from `runs.jsonl` alone; the
-per-run collection stores would show which of those steps made the call.
+is therefore a floor.
+
+Fixed in the harness as answer step 2 (now the default; `--answer-step 1` reproduces the
+runs above): the answer step gets every result for which the runner lifted real tool
+output, read from the collection store, and a plain `no output` marker for the rest. A
+phased-only re-run of the 1.2B model with it is pending.
 
 ### Not measured
 
 - `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
 - Why the 1.2B model's prescribed calls ended `abort` or `unknown` (the stores were not
   shared).
-- The phased score with an answer step that keeps real tool output from non-`done` steps.
+- The phased score with answer step 2 (re-run pending).
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)

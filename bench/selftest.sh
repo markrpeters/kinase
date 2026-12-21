@@ -32,6 +32,12 @@ const fp = of("mock/flaky", "phased");
 const sum = (k) => fp.reduce((a, r) => a + (r.phased?.[k] ?? 0), 0);
 if (sum("no_call") === 0) fails.push("flaky phased: no no_call recorded in the store");
 if (sum("abort") === 0) fails.push("flaky phased: no abort recorded in the store");
+if (sum("unknown") === 0) fails.push("flaky phased: no unknown recorded in the store");
+// answer step 2 must keep real output from every step whose call ran, unknown included
+const kept = fp.reduce((a, r) => a + (r.phased?.steps_with_output ?? 0), 0);
+if (kept !== sum("done") + sum("unknown")) fails.push(`flaky phased: answer step kept ${kept} outputs, want done + unknown = ${sum("done") + sum("unknown")}`);
+const op = of("mock/oracle", "phased");
+if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
 const fl = of("mock/flaky", "loop");
 if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
 if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
