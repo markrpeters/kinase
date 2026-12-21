@@ -47,7 +47,8 @@ repository's identifier scan passes. No score depends on them.
   hidden in a reasoning field, so this is the model's behaviour, not a serving fault. Given the same tasks as prescribed calls, it went from
   0 of 50 to 18 of 50. That is the README's claim, measured for this model.
 - **But 36% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
-  prescribed calls came back `done`. Many misses are in the answer step itself: sums and
+  prescribed calls came back `done` (though nearly all of them really ran; see the re-run
+  below). Most misses are in the answer step itself: sums and
   counts done wrong (8081 + 8085 given as 8024) and the wrong item picked.
 - **The talk's figures are not reproduced.** These tasks are 5–6 steps, not 120, and the
   9B model barely needed help. The claim's effect shows up at 1.2B, not at 9B.
@@ -58,20 +59,34 @@ The phased answer step is told to ignore any result whose status is not `done`, 
 `no_call` result is fabricated. But `unknown` (the call ran, no closing `DONE` line) and
 an `abort` after a call still carry the tool's real output, which the runner lifts
 verbatim. For the 1.2B model 62% of steps were `abort` or `unknown` and no run had every
-step `done`, so its answer step was told to throw most of its real evidence away. Its 36%
-is therefore a floor.
+step `done`, so its answer step was told to throw most of its real evidence away, and its 36%
+was a floor.
 
 Fixed in the harness as answer step 2 (now the default; `--answer-step 1` reproduces the
 runs above): the answer step gets every result for which the runner lifted real tool
-output, read from the collection store, and a plain `no output` marker for the rest. A
-phased-only re-run of the 1.2B model with it is pending.
+output, read from the collection store, and a plain `no output` marker for the rest.
+
+### Re-run with the fix (2026-12-21, 1.2B, phased only, answer step 2)
+
+| model | mode | answer step | n | correct | rate | 95% CI | lenient |
+|---|---|---|---|---|---|---|---|
+| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 18 | 36% | 24–50% | 48% |
+| lfm2 1.2B | phased | 2 | 50 | 20 | **40%** | 28–54% | 44% |
+
+With the fix, 254 of 255 prescribed calls handed real tool output to the answer step: the
+workers ran almost every call correctly, and the `abort` and `unknown` statuses were
+mostly the model misreporting a call that worked. Yet the score barely moved (36% to 40%,
+intervals overlapping). So the 1.2B model's limit in phased mode is the answer step,
+reasoning over five correct results (sums, counts, picking the right item; t01, t03 and
+t05 stayed at 0 of 5), not making the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
 
 ### Not measured
 
 - `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
 - Why the 1.2B model's prescribed calls ended `abort` or `unknown` (the stores were not
   shared).
-- The phased score with answer step 2 (re-run pending).
+- The 9B model's phased score with answer step 2 (its `unknown` steps were 2 of 255, so
+  little change is expected).
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)
