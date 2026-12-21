@@ -22,6 +22,7 @@
 //   node bench/run.mjs --models llamacpp/qwen2.5-7b-instruct \
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
 //        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams] [--answer-step 2]
+//        [--answer-model provider/id]   (phased only: a different model for the answer step)
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -50,6 +51,9 @@ const KEEP_STREAMS = argv.includes("--keep-streams"); // save each pi session's 
 // whatever status line the worker typed; no_call / failed calls carry nothing.
 const ANSWER_STEP = Number(opt("--answer-step", "2"));
 if (![1, 2].includes(ANSWER_STEP)) throw new Error("--answer-step must be 1 or 2");
+// Hybrid phased runs: the workers use the --models model, the answer step uses this one.
+// Unset = the same model does both, as in every run before 2026-12-21's hybrid.
+const ANSWER_MODEL = opt("--answer-model", "");
 const SPEC = JSON.parse(readFileSync(join(BENCH, "tasks.json"), "utf8"));
 const only = opt("--tasks", "");
 const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
@@ -182,7 +186,8 @@ async function runPhased(model, task, storeDir) {
     .join("\n\n");
   const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
   const synthSystem = ANSWER_STEP === 1 ? SYNTH_SYSTEM_V1 : SYNTH_SYSTEM_V2;
-  const s = await runPi([...baseArgs(model), "--no-tools", "--append-system-prompt", synthSystem, prompt], LOOP_TIMEOUT);
+  const answerModel = ANSWER_MODEL || model;
+  const s = await runPi([...baseArgs(answerModel), "--no-tools", "--append-system-prompt", synthSystem, prompt], LOOP_TIMEOUT);
   saveStream("phased-answer", s);
   const p = parseScoutStream(s.stdout);
   const synthOutcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
@@ -201,6 +206,7 @@ async function runPhased(model, task, storeDir) {
       unknown: count("unknown"), error: count("error"), seam: count("seam"),
       synth_wall_ms: s.wall_ms,
       answer_step: ANSWER_STEP,
+      answer_model: answerModel,
       steps_with_output: ANSWER_STEP === 2 ? usable : null,
     },
     stderr_tail: synthOutcome === "ok" ? undefined : s.stderr.slice(-300),
@@ -212,7 +218,7 @@ mkdirSync(OUT, { recursive: true });
 const runsFile = join(OUT, "runs.jsonl");
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
   started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
-  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
+  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, answer_model: ANSWER_MODEL || null, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
   node: process.version,
 }, null, 2) + "\n");
 

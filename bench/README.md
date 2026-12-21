@@ -76,7 +76,12 @@ serialises requests anyway), `--keep-streams` (save each loop session's and answ
 step's raw `pi` event stream under `<out>/streams/`, to see why a run came back empty).
 `--answer-step 2` (default) hands the phased answer step every result for which the runner
 lifted real tool output, whatever status line the worker typed; `--answer-step 1`
-reproduces the 2026-12-21 runs, where only `done` results were used. `runs.jsonl` holds one record per run, including the final
+reproduces the 2026-12-21 runs, where only `done` results were used.
+`--answer-model provider/id` (phased only) runs the answer step on a different model from
+the workers, for example 1.2B workers with a 9B answer step; the summary shows it as its own
+row, `phased (answer: <model>)`. On a router-mode `llama-server`, load both models first and
+check `GET /models` shows both as loaded: with autoload off, a request to a model that was
+unloaded to make room fails instead of waiting. `runs.jsonl` holds one record per run, including the final
 reply, so every score can be re-checked by hand.
 
 ## Testing the harness with no model

@@ -20,6 +20,8 @@ grep -q listening "$TMP/mock.log" || { echo "mock-llm did not start:"; cat "$TMP
 export PI_CODING_AGENT_DIR="$TMP" PI_OFFLINE=1
 node bench/run.mjs --models mock/oracle,mock/flaky --reps "${REPS:-1}" --out "$TMP/out" > "$TMP/run.log"
 node bench/summarize.mjs "$TMP/out"
+# hybrid: flaky workers, oracle answer step (phased only)
+node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --out "$TMP/hybrid" > "$TMP/hybrid.log"
 node - "$TMP/out/runs.jsonl" <<'JS'
 const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
 const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
@@ -40,6 +42,10 @@ const op = of("mock/oracle", "phased");
 if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
 const fl = of("mock/flaky", "loop");
 if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
+const hy = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/hybrid/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (!hy.length || !hy.every((r) => r.phased?.answer_model === "mock/oracle" && r.model === "mock/flaky")) fails.push("hybrid: answer model not recorded as mock/oracle with mock/flaky workers");
+if (!hy.every((r) => r.correct)) fails.push(`hybrid: ${hy.filter((r) => r.correct).length}/${hy.length} correct, want all (the oracle answers)`);
+if (hy.reduce((a, r) => a + (r.phased?.no_call ?? 0) + (r.phased?.abort ?? 0), 0) === 0) fails.push("hybrid: workers were not the flaky model");
 if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
 console.log("\nSELFTEST OK");
 JS

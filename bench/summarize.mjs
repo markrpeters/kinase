@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 const dir = process.argv[2];
 if (!dir) throw new Error("usage: node bench/summarize.mjs <results dir>");
-const runs = readFileSync(join(dir, "runs.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const runs = readFileSync(join(dir, "runs.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+  // A hybrid phased run (answer step on another model) is its own row.
+  .map((r) => (r.phased?.answer_model && r.phased.answer_model !== r.model ? { ...r, mode: `${r.mode} (answer: ${r.phased.answer_model})` } : r));
 const pct = (k, n) => (n ? `${((100 * k) / n).toFixed(0)}%` : "n/a");
 // Wilson 95% interval, so n=50 results are not read as more precise than they are.
 const wilson = (k, n) => {
@@ -28,7 +30,7 @@ for (const [key, rs] of group(runs, (r) => `${r.model}\t${r.mode}`)) {
   out.push(`| ${model} | ${mode} | ${n} | ${k} | **${pct(k, n)}** | ${wilson(k, n)} | ${pct(rs.filter((r) => r.lenient).length, n)} | ${pct(rs.filter((r) => r.has_answer_line).length, n)} | ${mean(rs.map((r) => r.tool_calls ?? 0)).toFixed(1)} | ${(mean(rs.map((r) => r.wall_ms ?? 0)) / 1000).toFixed(1)} s | ${bad} |`);
 }
 
-const phased = runs.filter((r) => r.mode === "phased" && r.phased);
+const phased = runs.filter((r) => r.mode.startsWith("phased") && r.phased);
 if (phased.length) {
   out.push("\n### Phased mode: subagent statuses from the collection store\n");
   out.push("| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done |");
