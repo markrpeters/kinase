@@ -140,7 +140,7 @@
         { "tool": "read", "args": { "path": "infra/db.yaml" } }
       ],
       "expect": ["db", "5432", "team-vega"],
-      "forbid": [],
+      "forbid": ["tie", "cache", "queue"],
       "canonical": "db, port 5432, owned by team-vega"
     }
   ]

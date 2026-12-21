@@ -3,7 +3,7 @@
 | model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors |
 |---|---|---|---|---|---|---|---|---|---|---|
 | llamacpp/lfm2-1.2b-tool_q8_0 | loop | 50 | 0 | **0%** | 0–7% | 0% | 0% | 0.1 | 0.9 s | 0 |
-| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 18 | **36%** | 24–50% | 48% | 100% | 5.1 | 2.9 s | 0 |
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 17 | **34%** | 22–48% | 48% | 100% | 5.1 | 2.9 s | 0 |
 
 ### Phased mode: subagent statuses from the collection store
 
@@ -30,4 +30,4 @@
 | t07 | 5 | 0/5 | 4/5 |
 | t08 | 5 | 0/5 | 2/5 |
 | t09 | 5 | 0/5 | 3/5 |
-| t10 | 5 | 0/5 | 4/5 |
+| t10 | 5 | 0/5 | 3/5 |
