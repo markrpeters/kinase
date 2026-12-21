@@ -68,7 +68,7 @@
         { "tool": "ls", "args": { "path": "infra" } },
         { "tool": "read", "args": { "path": "infra/db.yaml" } }
       ],
-      "expect": ["6", "db", "postgres", "15"],
+      "expect": ["6", "db", ["postgres", "postgresql"], "15"],
       "forbid": [],
       "canonical": "6 lines, blamed on db, which runs postgres 15"
     },

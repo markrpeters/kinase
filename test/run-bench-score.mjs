@@ -27,6 +27,16 @@ check("score: whole tokens only (2.4.1 is not 2.4.10, 6 is not 16)", (() => {
 })());
 check("score: version token at the end of a sentence still matches", scoreAnswer("ANSWER: worker runs 1.9.0.", { expect: ["1.9.0"], forbid: [] }).correct === true);
 check("score: case-insensitive names", scoreAnswer("ANSWER: e300, QUEUE, bram okafor", { expect: ["E300", "queue", "Bram Okafor"], forbid: [] }).correct === true);
+check("score: v-prefixed versions match (v2.4.1), but not inside a word", (() => {
+  const a = scoreAnswer("ANSWER: api (v2.4.1) and search (v0.7.5)", t).correct === true;
+  const b = scoreAnswer("ANSWER: api x2.4.1, search 0.7.5", t).correct === false;
+  return a && b;
+})());
+check("score: hyphen and space read alike (team-lyra = Team lyra)", scoreAnswer("ANSWER: Team lyra, lyra-primary", { expect: ["team-lyra", "lyra-primary"], forbid: [] }).correct === true);
+check("score: alternatives in an expect entry", (() => {
+  const x = { expect: [["postgres", "postgresql"], "15"], forbid: [] };
+  return scoreAnswer("ANSWER: PostgreSQL 15", x).correct && scoreAnswer("ANSWER: postgres 15", x).correct && !scoreAnswer("ANSWER: mysql 15", x).correct;
+})());
 check("score: empty / null text -> wrong, no throw", scoreAnswer(null, t).correct === false && scoreAnswer("", t).correct === false);
 
 const spec = JSON.parse(readFileSync(new URL("../bench/tasks.json", import.meta.url), "utf8"));

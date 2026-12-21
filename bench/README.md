@@ -93,6 +93,7 @@ canonical answer scores correct against itself.
 | `fixture/` | the fixed tree the tasks read; do not edit without re-checking every answer |
 | `run.mjs` | runs model × mode × task × rep, writes `runs.jsonl` and per-run stores |
 | `score.mjs` | strict and lenient scoring |
+| `rescore.mjs` | score an existing `runs.jsonl` again after a scorer fix, without re-running models |
 | `summarize.mjs` | Markdown tables from `runs.jsonl` |
 | `llamacpp-models.example.json` | pi model config for `llama-server` as an OpenAI-compatible endpoint |
 | `mock-llm.mjs`, `mock-models.json`, `selftest.sh` | the no-model self-test |

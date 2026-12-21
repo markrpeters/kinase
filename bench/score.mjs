@@ -5,10 +5,19 @@
 // lenient  every `expect` token appears anywhere in the reply, ANSWER line or not, and
 //          forbid is ignored. Reported beside strict so a format slip is visible as such.
 
-const norm = (s) => s.toLowerCase().replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+// Hyphens read as spaces ("team-lyra" = "Team lyra"), markdown emphasis is dropped.
+const norm = (s) => s.toLowerCase().replace(/[*_`]/g, "").replace(/-/g, " ").replace(/\s+/g, " ").trim();
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // whole-token match: not preceded or followed by a letter, digit or a dot-digit
-const has = (hay, tok) => new RegExp(`(^|[^a-z0-9])${esc(norm(tok))}(?![a-z0-9]|\\.[0-9])`).test(hay);
+// A version token may carry a leading "v" ("v2.4.1"). An expect entry may be an array of
+// accepted alternatives (["postgres", "postgresql"]).
+const VERSION = /^\d+(\.\d+)+$/;
+const has1 = (hay, tok) => {
+  const t = norm(tok);
+  const pre = VERSION.test(t) ? "(^|[^a-z0-9])v?" : "(^|[^a-z0-9])";
+  return new RegExp(`${pre}${esc(t)}(?![a-z0-9]|\\.[0-9])`).test(hay);
+};
+const has = (hay, tok) => (Array.isArray(tok) ? tok.some((t) => has1(hay, t)) : has1(hay, tok));
 
 export function extractAnswer(text) {
   const lines = String(text ?? "").split("\n");
