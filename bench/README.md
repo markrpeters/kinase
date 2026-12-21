@@ -29,18 +29,34 @@ also accepts the tokens anywhere in the reply, so a format slip shows up as such
 For the phased mode the `no_call`, `abort` and other subagent statuses are read back from
 each run's collection store, as the issue asks.
 
-## Running it against real models
+## Running it against real models (llama.cpp)
 
-Needs what the main README's demo needs: Node ≥ 22.19, `npm ci && npm run setup`, an
-Ollama (or other OpenAI-compatible) server, and `config/models.json` merged into
-`~/.pi/agent/models.json` (or point `PI_CODING_AGENT_DIR` at a directory holding it).
+Needs Node ≥ 22.19, `npm ci && npm run setup`, and llama.cpp's `llama-server` with the
+GGUF files for the models under test. The tested route treats `llama-server` as a plain
+OpenAI-compatible endpoint, the same path the self-test exercises:
 
 ```bash
-ollama pull qwen2.5:7b && ollama pull llama3.1:8b
-node bench/run.mjs --models ollama/qwen2.5:7b,ollama/llama3.1:8b --reps 5 \
-     --out bench/results/$(date +%Y-%m-%d)-qwen-llama
+# one model per server process; --jinja is what lets llama-server parse tool calls
+llama-server -m qwen2.5-7b-instruct-q4_k_m.gguf --jinja --ctx-size 16384 --parallel 1 --port 8080
+
+mkdir -p /tmp/kinase-bench-agent
+cp bench/llamacpp-models.example.json /tmp/kinase-bench-agent/models.json
+export PI_CODING_AGENT_DIR=/tmp/kinase-bench-agent
+
+node bench/run.mjs --models llamacpp/qwen2.5-7b-instruct --reps 5 \
+     --out bench/results/$(date +%Y-%m-%d)-qwen2.5-7b
 node bench/summarize.mjs bench/results/<that dir> > bench/results/<that dir>/summary.md
 ```
+
+Then stop the server, start it on the `llama3.1-8b-instruct` GGUF, and run again with
+`--models llamacpp/llama3.1-8b-instruct`. A single-model `llama-server` ignores the model
+id in the request, so the id only labels the results: keep it matching the file you loaded.
+`--parallel 1` keeps each request's context at the full `--ctx-size` (llama-server splits
+it across slots); the phased mode's concurrent jobs simply queue.
+
+pi's built-in `llama.cpp/<id>` provider (configured with `/login llama.cpp` or
+`LLAMA_BASE_URL`) should also work: `run.mjs` loads it back for its own calls the way the
+runner does for subagents. That route has not been tried against a real server yet.
 
 The issue's cheapest test is 10 tasks × 5 reps × 2 modes = 100 runs per model. One model
 makes about 300 subagent calls in the phased mode (51 steps × 5 reps, plus 50 answer
@@ -78,4 +94,5 @@ canonical answer scores correct against itself.
 | `run.mjs` | runs model × mode × task × rep, writes `runs.jsonl` and per-run stores |
 | `score.mjs` | strict and lenient scoring |
 | `summarize.mjs` | Markdown tables from `runs.jsonl` |
+| `llamacpp-models.example.json` | pi model config for `llama-server` as an OpenAI-compatible endpoint |
 | `mock-llm.mjs`, `mock-models.json`, `selftest.sh` | the no-model self-test |

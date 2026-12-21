@@ -7,7 +7,7 @@ The benchmark has **not** been run against a real model. The environment that bu
 Ollama registry and Hugging Face were both refused by its network policy, and it has no
 Ollama install. So there are no completion rates for `qwen2.5:7b` or `llama3.1:8b` here,
 and the README's claim stays unmeasured until someone runs `bench/run.mjs` on a machine
-with a model server (see [README.md](README.md#running-it-against-real-models)).
+with a model server; the steps for llama.cpp are in [README.md](README.md#running-it-against-real-models-llamacpp).
 
 Not measured yet, specifically:
 

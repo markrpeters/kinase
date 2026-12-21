@@ -35,7 +35,7 @@ demo:
     bash {{_root}}/scripts/demo.sh
 
 # benchmark: phased workers vs one long loop (needs a model server; see bench/README.md)
-bench models="ollama/qwen2.5:7b" reps="5":
+bench models reps="5":
     cd {{_root}} && node bench/run.mjs --models {{models}} --reps {{reps}}
 
 # benchmark harness self-test against a scripted stand-in model (no model server needed)

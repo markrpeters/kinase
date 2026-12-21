@@ -19,7 +19,7 @@
 // is the claim under test (code plans, small models execute), not a flaw in the harness.
 //
 // Usage (from the repo root, model server running, models in $PI_CODING_AGENT_DIR/models.json):
-//   node bench/run.mjs --models ollama/qwen2.5:7b[,ollama/llama3.1:8b] \
+//   node bench/run.mjs --models llamacpp/qwen2.5-7b-instruct \
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
 //        [--loop-timeout-ms 600000] [--fanout-batch 0]
 import { createJiti } from "jiti";
@@ -36,7 +36,8 @@ const opt = (k, d) => {
   const i = argv.indexOf(k);
   return i >= 0 ? argv[i + 1] : d;
 };
-const MODELS = opt("--models", process.env.SCOUT_MODEL ?? "ollama/qwen2.5:7b").split(",").filter(Boolean);
+const MODELS = opt("--models", process.env.SCOUT_MODEL ?? "").split(",").filter(Boolean);
+if (MODELS.length === 0) throw new Error("name the model(s): --models provider/id[,provider/id]");
 const MODES = opt("--modes", "loop,phased").split(",").filter(Boolean);
 const REPS = Number(opt("--reps", "5"));
 const OUT = resolve(opt("--out", join(BENCH, "results", new Date().toISOString().replace(/[:.]/g, "-"))));
@@ -53,7 +54,7 @@ for (const m of MODES) if (!["loop", "phased"].includes(m)) throw new Error(`unk
 if (TASKS.length === 0) throw new Error("no tasks selected");
 
 const jiti = createJiti(import.meta.url);
-const { parseScoutStream } = await jiti.import(join(REPO, "src/lib/scout-core.ts"));
+const { parseScoutStream, builtinProviderArgs } = await jiti.import(join(REPO, "src/lib/scout-core.ts"));
 const runnerExt = (await jiti.import(join(REPO, "src/runner-tool.ts"))).default;
 
 // ---------- helpers ----------
@@ -71,7 +72,9 @@ function runPi(args, timeoutMs) {
   });
 }
 
-const baseArgs = (model) => ["--model", model, "-p", "--mode", "json", "--no-session", "--no-context-files", "--no-skills", "--no-extensions", "--thinking", "off"];
+// --no-extensions also drops pi's built-in llama.cpp provider; load it back for llama.cpp/<id>
+// refs, exactly as the runner does for its subagents (scout-core builtinProviderArgs).
+const baseArgs = (model) => ["--model", model, "-p", "--mode", "json", "--no-session", "--no-context-files", "--no-skills", "--no-extensions", ...builtinProviderArgs(model), "--thinking", "off"];
 
 const LOOP_SYSTEM =
   "You answer questions about the files in the current directory. Use the read, grep and ls " +
