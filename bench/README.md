@@ -74,9 +74,13 @@ Options: `--modes loop|phased`, `--tasks t01,t02`, `--reps N`, `--loop-timeout-m
 `--fanout-batch N` (split a task's steps into fanout calls of N, for a server that
 serialises requests anyway), `--keep-streams` (save each loop session's and answer
 step's raw `pi` event stream under `<out>/streams/`, to see why a run came back empty).
-`--answer-step 2` (default) hands the phased answer step every result for which the runner
-lifted real tool output, whatever status line the worker typed; `--answer-step 1`
-reproduces the 2026-12-21 runs, where only `done` results were used.
+`--answer-step 3` (default) hands the phased answer step every result for which the runner
+lifted real tool output, whatever status line the worker typed, and marks a step with no
+output as unknown, never empty or zero. `--answer-step 2` is the same without the unknown
+wording (the 2026-12-21 re-run and hybrid); `--answer-step 1` reproduces the first
+2026-12-21 runs, where only `done` results were used. `--answer-pass <dir> --out <new>`
+answers a two-pass run's saved worker results again (from `runs.workers.jsonl`) with the
+current answer step and answer model, without re-running the workers.
 `--answer-model provider/id` (phased only) runs the answer step on a different model from
 the workers, for example 1.2B workers with a 9B answer step; the summary shows it as its own
 row, `phased (answer: <model>)`. On a router-mode `llama-server`, load both models first and

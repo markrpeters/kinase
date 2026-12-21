@@ -23,8 +23,10 @@ node bench/summarize.mjs "$TMP/out"
 # hybrid: flaky workers, oracle answer step (phased only)
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --out "$TMP/hybrid" > "$TMP/hybrid.log"
 # the same hybrid in two passes (workers first, then every answer step), for one-model servers
-node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
+node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --answer-step 2 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
 node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
+# re-answer those saved workers with answer step 3 (missing results marked unknown)
+node bench/run.mjs --answer-pass "$TMP/twopass" --out "$TMP/reanswer" --keep-streams >> "$TMP/twopass.log"
 node - "$TMP/out/runs.jsonl" <<'JS'
 const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
 const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
@@ -52,6 +54,15 @@ if (hy.reduce((a, r) => a + (r.phased?.no_call ?? 0) + (r.phased?.abort ?? 0), 0
 const tp = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/twopass/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
 if (tp.length !== 10 || tp.some((r) => r.outcome !== "ok" || r.phased?.pending || r.phased?.answer_pass !== "deferred")) fails.push("two-pass: not every answer step ran in the second pass");
 if (!tp.every((r) => r.correct && r.phased?.answer_model === "mock/oracle")) fails.push(`two-pass: ${tp.filter((r) => r.correct).length}/${tp.length} correct with the oracle answering, want all`);
+const ra = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/reanswer/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (ra.length !== 10 || ra.some((r) => r.phased?.answer_step !== 3 || r.phased?.answer_pass !== "reanswered" || r.outcome !== "ok")) fails.push("re-answer: not every run was answered again with answer step 3");
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const sdir = process.argv[2].replace("/out/runs.jsonl", "/reanswer/streams");
+  const texts = fs.readdirSync(sdir).flatMap((d) => fs.readdirSync(path.join(sdir, d)).filter((f) => f.endsWith(".ndjson")).map((f) => fs.readFileSync(path.join(sdir, d, f), "utf8")));
+  if (!texts.some((t) => t.includes("its result is unknown"))) fails.push("re-answer: no prompt marked a missing result as unknown");
+  if (texts.some((t) => t.includes("[no output]"))) fails.push("re-answer: a step-2 marker survived the move to step 3");
+}
 if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
 console.log("\nSELFTEST OK");
 JS

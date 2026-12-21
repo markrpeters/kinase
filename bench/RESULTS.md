@@ -116,7 +116,8 @@ Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass al
 - `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
 - Why the 1.2B model's prescribed calls ended `abort` or `unknown` (the stores were not
   shared).
-- Whether the answer step should treat a missing result as unknown rather than zero.
+- The hybrid with answer step 3, which marks a missing result as unknown rather than
+  letting it read as zero (re-answer of the same worker results pending).
 - The 9B model's phased score with answer step 2 (its `unknown` steps were 2 of 255, so
   little change is expected).
 - Tasks longer than 6 steps.
