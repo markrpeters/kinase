@@ -1,0 +1,7 @@
+name: api
+port: 8081
+owner: team-orion
+depends_on:
+  - db
+  - cache
+log: logs/api.txt

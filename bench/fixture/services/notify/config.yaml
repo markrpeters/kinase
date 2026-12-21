@@ -1,0 +1,6 @@
+name: notify
+port: 8093
+owner: team-lyra
+depends_on:
+  - queue
+log: logs/notify.txt

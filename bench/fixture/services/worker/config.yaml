@@ -1,0 +1,7 @@
+name: worker
+port: 8090
+owner: team-lyra
+depends_on:
+  - queue
+  - db
+log: logs/worker.txt

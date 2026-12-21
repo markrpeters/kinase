@@ -24,6 +24,15 @@ one slot: make the call, report it, say `DONE` or `ABORT`. The orchestrator make
 gets per-job results back, and never has to take a small model's word for anything: status
 is read from the subprocess event stream, and a `DONE` with zero tool calls is `no_call`.
 
+First measurement ([bench/RESULTS.md](bench/RESULTS.md), 5- and 6-step read-only tasks, 50
+runs per mode): `lfm2` 1.2B answered 0% in one open loop and 36% as prescribed calls;
+`qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
+effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers ran
+nearly every prescribed call correctly; what failed was the final answer step. With the
+1.2B making the calls and the 9B writing the answer, the same tasks scored 84–90%. These
+runs had no argument checks, coaching or retries on top of the phased split, so the
+numbers are a floor.
+
 ## Architecture
 
 ```mermaid

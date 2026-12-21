@@ -1,0 +1,26 @@
+### Success rate by model and mode
+
+| model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors |
+|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) | 50 | 42 | **84%** | 71–92% | 98% | 94% | 5.1 | 7.2 s | 0 |
+
+### Phased mode: subagent statuses from the collection store
+
+| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
+|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | 255 | 42% | 0% | 21% | 0% | 38% | 0% | 1/50 | 1/1 | 0 / 0 |
+
+### Per task (correct / n)
+
+| task | steps | llamacpp/lfm2-1.2b-tool_q8_0 phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) |
+|---|---|---|
+| t01 | 5 | 5/5 |
+| t02 | 5 | 5/5 |
+| t03 | 5 | 5/5 |
+| t04 | 5 | 5/5 |
+| t05 | 5 | 2/5 |
+| t06 | 6 | 5/5 |
+| t07 | 5 | 5/5 |
+| t08 | 5 | 3/5 |
+| t09 | 5 | 5/5 |
+| t10 | 5 | 2/5 |

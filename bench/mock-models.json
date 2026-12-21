@@ -1,0 +1,24 @@
+{
+    "providers": {
+        "mock": {
+            "baseUrl": "http://127.0.0.1:11999/v1",
+            "api": "openai-completions",
+            "apiKey": "mock",
+            "compat": {
+                "supportsDeveloperRole": false,
+                "supportsReasoningEffort": false,
+                "maxTokensField": "max_tokens"
+            },
+            "models": [
+                {
+                    "id": "oracle",
+                    "contextWindow": 32768
+                },
+                {
+                    "id": "flaky",
+                    "contextWindow": 32768
+                }
+            ]
+        }
+    }
+}

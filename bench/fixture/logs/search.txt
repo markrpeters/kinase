@@ -1,0 +1,5 @@
+2026-11-01T08:07:00Z INFO start port=8099
+2026-11-01T08:14:00Z ERROR E511 eviction storm
+2026-11-01T08:21:00Z WARN index rebuild 40%
+2026-11-01T08:28:00Z ERROR E511 eviction storm
+2026-11-01T08:35:00Z INFO healthcheck ok

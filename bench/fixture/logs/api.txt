@@ -1,0 +1,8 @@
+2026-11-01T08:07:00Z INFO start port=8081
+2026-11-01T08:14:00Z ERROR E402 query timeout on orders
+2026-11-01T08:21:00Z WARN slow request 1200ms
+2026-11-01T08:28:00Z ERROR E402 query timeout on users
+2026-11-01T08:35:00Z INFO healthcheck ok
+2026-11-01T09:42:00Z ERROR E511 cache miss storm
+2026-11-01T09:49:00Z ERROR E402 query timeout on orders
+2026-11-01T09:56:00Z INFO healthcheck ok

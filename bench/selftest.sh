@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# selftest.sh — prove the benchmark harness end to end with NO real model.
+#
+# Starts bench/mock-llm.mjs (a scripted OpenAI-compatible server), points an isolated pi
+# agent dir at it, runs every task once per mode for two mock models, and checks that:
+#   - mock/oracle scores 100% in both modes (the tasks, tools, fixture and scorer agree);
+#   - mock/flaky's planted failures are caught: no_call and abort show up in the phased
+#     store, and the loop mode loses runs.
+# The numbers it prints are about the harness, never about any model.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PORT="${MOCK_LLM_PORT:-11999}"
+TMP="$(mktemp -d)"
+trap 'kill $MOCK 2>/dev/null || true; rm -rf "$TMP"' EXIT
+sed "s#127.0.0.1:11999#127.0.0.1:$PORT#" bench/mock-models.json > "$TMP/models.json"
+node bench/mock-llm.mjs --port "$PORT" 2> "$TMP/mock.log" &
+MOCK=$!
+for _ in $(seq 50); do grep -q listening "$TMP/mock.log" && break; sleep 0.1; done
+grep -q listening "$TMP/mock.log" || { echo "mock-llm did not start:"; cat "$TMP/mock.log"; exit 1; }
+export PI_CODING_AGENT_DIR="$TMP" PI_OFFLINE=1
+node bench/run.mjs --models mock/oracle,mock/flaky --reps "${REPS:-1}" --out "$TMP/out" > "$TMP/run.log"
+node bench/summarize.mjs "$TMP/out"
+# hybrid: flaky workers, oracle answer step (phased only)
+node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --retry-empty 0 --out "$TMP/hybrid" > "$TMP/hybrid.log"
+# the same hybrid in two passes (workers first, then every answer step), for one-model servers
+node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --answer-step 2 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
+node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
+# re-answer those saved workers with answer step 3 (missing results marked unknown)
+node bench/run.mjs --answer-pass "$TMP/twopass" --out "$TMP/reanswer" --keep-streams >> "$TMP/twopass.log"
+node - "$TMP/out/runs.jsonl" <<'JS'
+const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
+const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
+const fails = [];
+for (const mode of ["loop", "phased"]) {
+  const o = of("mock/oracle", mode);
+  if (!o.length || !o.every((r) => r.correct)) fails.push(`oracle ${mode}: ${o.filter((r) => r.correct).length}/${o.length} correct, want all`);
+}
+const fp = of("mock/flaky", "phased");
+const sum = (k) => fp.reduce((a, r) => a + (r.phased?.[k] ?? 0), 0);
+if (sum("no_call") === 0) fails.push("flaky phased: no no_call recorded in the store");
+if (sum("abort") === 0) fails.push("flaky phased: no abort recorded in the store");
+if (sum("unknown") === 0) fails.push("flaky phased: no unknown recorded in the store");
+// answer step 2 must keep real output from every step whose call ran, unknown included
+const kept = fp.reduce((a, r) => a + (r.phased?.steps_with_output ?? 0), 0);
+// retries (default 1) re-run steps with no output; recovered steps add to the kept evidence
+const recovered = sum("steps_recovered");
+if (sum("steps_retried") === 0 || recovered === 0) fails.push("flaky phased: no empty step was retried and recovered");
+if (kept !== sum("done") + sum("unknown") + recovered) fails.push(`flaky phased: answer step kept ${kept} outputs, want done + unknown + recovered = ${sum("done") + sum("unknown") + recovered}`);
+const op = of("mock/oracle", "phased");
+if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
+const fl = of("mock/flaky", "loop");
+if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
+const hy = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/hybrid/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (!hy.length || !hy.every((r) => r.phased?.answer_model === "mock/oracle" && r.model === "mock/flaky")) fails.push("hybrid: answer model not recorded as mock/oracle with mock/flaky workers");
+if (!hy.every((r) => r.correct)) fails.push(`hybrid: ${hy.filter((r) => r.correct).length}/${hy.length} correct, want all (the oracle answers)`);
+if (hy.reduce((a, r) => a + (r.phased?.no_call ?? 0) + (r.phased?.abort ?? 0), 0) === 0) fails.push("hybrid: workers were not the flaky model");
+if (hy.some((r) => r.phased?.steps_retried !== 0 || r.phased?.retry_calls !== 0)) fails.push("hybrid with --retry-empty 0: a step was retried");
+const tp = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/twopass/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (tp.length !== 10 || tp.some((r) => r.outcome !== "ok" || r.phased?.pending || r.phased?.answer_pass !== "deferred")) fails.push("two-pass: not every answer step ran in the second pass");
+if (!tp.every((r) => r.correct && r.phased?.answer_model === "mock/oracle")) fails.push(`two-pass: ${tp.filter((r) => r.correct).length}/${tp.length} correct with the oracle answering, want all`);
+const ra = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/reanswer/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+if (ra.length !== 10 || ra.some((r) => r.phased?.answer_step !== 3 || r.phased?.answer_pass !== "reanswered" || r.outcome !== "ok")) fails.push("re-answer: not every run was answered again with answer step 3");
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const sdir = process.argv[2].replace("/out/runs.jsonl", "/reanswer/streams");
+  const texts = fs.readdirSync(sdir).flatMap((d) => fs.readdirSync(path.join(sdir, d)).filter((f) => f.endsWith(".ndjson")).map((f) => fs.readFileSync(path.join(sdir, d, f), "utf8")));
+  if (!texts.some((t) => t.includes("its result is unknown"))) fails.push("re-answer: no prompt marked a missing result as unknown");
+  if (texts.some((t) => t.includes("[no output]"))) fails.push("re-answer: a step-2 marker survived the move to step 3");
+}
+if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
+console.log("\nSELFTEST OK");
+JS
