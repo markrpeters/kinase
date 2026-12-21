@@ -21,7 +21,7 @@
 // Usage (from the repo root, model server running, models in $PI_CODING_AGENT_DIR/models.json):
 //   node bench/run.mjs --models llamacpp/qwen2.5-7b-instruct \
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
-//        [--loop-timeout-ms 600000] [--fanout-batch 0]
+//        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams]
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -43,6 +43,7 @@ const REPS = Number(opt("--reps", "5"));
 const OUT = resolve(opt("--out", join(BENCH, "results", new Date().toISOString().replace(/[:.]/g, "-"))));
 const LOOP_TIMEOUT = Number(opt("--loop-timeout-ms", "600000"));
 const FANOUT_BATCH = Number(opt("--fanout-batch", "0")); // 0 = all steps in one fanout call
+const KEEP_STREAMS = argv.includes("--keep-streams"); // save each pi session's raw NDJSON stream for diagnosis
 const SPEC = JSON.parse(readFileSync(join(BENCH, "tasks.json"), "utf8"));
 const only = opt("--tasks", "");
 const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
@@ -58,6 +59,15 @@ const { parseScoutStream, builtinProviderArgs } = await jiti.import(join(REPO, "
 const runnerExt = (await jiti.import(join(REPO, "src/runner-tool.ts"))).default;
 
 // ---------- helpers ----------
+function saveStream(name, r) {
+  if (!KEEP_STREAMS || !CURRENT) return;
+  const dir = join(OUT, "streams", CURRENT.model.replace(/[^\w.-]+/g, "_"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${CURRENT.task}-r${CURRENT.rep}-${name}.ndjson`), r.stdout);
+  if (r.stderr) writeFileSync(join(dir, `${CURRENT.task}-r${CURRENT.rep}-${name}.stderr`), r.stderr);
+}
+let CURRENT = null;
+
 function runPi(args, timeoutMs) {
   return new Promise((res) => {
     const t0 = Date.now();
@@ -83,6 +93,7 @@ const LOOP_SYSTEM =
 
 async function runLoop(model, task) {
   const r = await runPi([...baseArgs(model), "--tools", TOOLS.join(","), "--append-system-prompt", LOOP_SYSTEM, task.question], LOOP_TIMEOUT);
+  saveStream("loop", r);
   const p = parseScoutStream(r.stdout);
   const outcome = r.killed ? "timeout" : r.code === 127 ? "pi_missing" : p.errored && p.answer === "" ? "provider_error" : p.answer === "" ? "no_output" : "ok";
   return { outcome, final: p.answer, tool_calls: p.toolCalls, tool_errors: p.toolErrors, wall_ms: r.wall_ms, model_calls: null, stderr_tail: outcome === "ok" ? undefined : r.stderr.slice(-300) };
@@ -141,6 +152,7 @@ async function runPhased(model, task, storeDir) {
     .join("\n\n");
   const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
   const s = await runPi([...baseArgs(model), "--no-tools", "--append-system-prompt", SYNTH_SYSTEM, prompt], LOOP_TIMEOUT);
+  saveStream("phased-answer", s);
   const p = parseScoutStream(s.stdout);
   const synthOutcome = s.killed ? "timeout" : p.answer === "" ? (p.errored ? "provider_error" : "no_output") : "ok";
 
@@ -183,6 +195,7 @@ for (const model of MODELS) {
         n++;
         const storeDir = join(OUT, "store", model.replace(/[^\w.-]+/g, "_"), `${task.id}-r${rep}`);
         let r;
+        CURRENT = { model, task: task.id, rep };
         try {
           r = mode === "loop" ? await runLoop(model, task) : await runPhased(model, task, storeDir);
         } catch (e) {

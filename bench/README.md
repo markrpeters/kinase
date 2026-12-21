@@ -66,7 +66,8 @@ on a GPU that is roughly an hour per model; on CPU only, expect many times that.
 Options: `--modes loop|phased`, `--tasks t01,t02`, `--reps N`, `--loop-timeout-ms`
 (default 600000; a loop that has not answered by then counts as a timeout and a failure),
 `--fanout-batch N` (split a task's steps into fanout calls of N, for a server that
-serialises requests anyway). `runs.jsonl` holds one record per run, including the final
+serialises requests anyway), `--keep-streams` (save each loop session's and answer
+step's raw `pi` event stream under `<out>/streams/`, to see why a run came back empty). `runs.jsonl` holds one record per run, including the final
 reply, so every score can be re-checked by hand.
 
 ## Testing the harness with no model
