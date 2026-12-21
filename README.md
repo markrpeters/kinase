@@ -29,7 +29,9 @@ runs per mode): `lfm2` 1.2B answered 0% in one open loop and 36% as prescribed c
 `qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
 effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers ran
 nearly every prescribed call correctly; what failed was the final answer step. With the
-1.2B making the calls and the 9B writing the answer, the same tasks scored 84–90%.
+1.2B making the calls and the 9B writing the answer, the same tasks scored 84–90%. These
+runs had no argument checks, coaching or retries on top of the phased split, so the
+numbers are a floor.
 
 ## Architecture
 

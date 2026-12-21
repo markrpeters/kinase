@@ -6,9 +6,9 @@
 
 ### Phased mode: subagent statuses from the collection store
 
-| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done |
-|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/lfm2-1.2b-tool_q8_0 | 255 | 42% | 0% | 21% | 0% | 38% | 0% | 1/50 | 1/1 |
+| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
+|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | 255 | 42% | 0% | 21% | 0% | 38% | 0% | 1/50 | 1/1 | 0 / 0 |
 
 ### Per task (correct / n)
 

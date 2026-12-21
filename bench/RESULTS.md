@@ -35,6 +35,17 @@ model's replies, one absolute path it echoed was replaced with `<repo>`, and the
 addresses and IP addresses it invented were replaced with `<email>` and `<ip>`, so the
 repository's identifier scan passes. No score depends on them.
 
+### These numbers are a floor
+
+Apart from the phased split itself, nothing governed these models: no check that a worker
+made the call it was given (issue #3), no coaching hints when a call goes wrong (issue #4),
+and no retry of a step that came back empty. Every 2026-12-21 run here was made that way.
+The phased and hybrid scores are what the plain split achieves; a harness with those
+guards should do at least as well.
+
+Retrying empty steps has since been added (`--retry-empty`, on by default, one retry) and
+passes the self-test, but no real model has been run with it yet.
+
 ### What it says
 
 - **The 9B model does not need phasing on these tasks.** It finished the open loop 49 of
@@ -120,8 +131,8 @@ The misses, from reading each reply and the evidence its answer step was given:
   sixth tool call of its own with made-up output and answered 12. The 3 runs it gained
   are the 3 format slips above, which simply did not recur; the fix itself changed no
   score. So the 9B answer step does not reliably honour an "unknown" marker, and can
-  invent the missing evidence. A missing result is better handled in code (re-run the
-  step, or report the answer as incomplete) than by asking the model.
+  invent the missing evidence. A missing result is better handled in code, which is why
+  the harness now re-runs a step that came back empty (`--retry-empty`).
 
 Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass alone) and
 `results/2026-12-21-hybrid-answer3/`.
@@ -135,6 +146,7 @@ Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass al
   format slips that came and went here.
 - The 9B model's phased score with answer step 2 or 3 (its `unknown` steps were 2 of 255,
   so little change is expected).
+- Any run with `--retry-empty` on, and any of the guards in issues #3 and #4.
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)

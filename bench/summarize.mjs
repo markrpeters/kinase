@@ -33,13 +33,13 @@ for (const [key, rs] of group(runs, (r) => `${r.model}\t${r.mode}`)) {
 const phased = runs.filter((r) => r.mode.startsWith("phased") && r.phased);
 if (phased.length) {
   out.push("\n### Phased mode: subagent statuses from the collection store\n");
-  out.push("| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done |");
-  out.push("|---|---|---|---|---|---|---|---|---|---|");
+  out.push("| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|");
   for (const [model, rs] of group(phased, (r) => r.model)) {
     const s = (k) => rs.reduce((a, r) => a + (r.phased[k] ?? 0), 0);
     const calls = s("store_records");
     const clean = rs.filter((r) => r.phased.done === r.steps);
-    out.push(`| ${model} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} |`);
+    out.push(`| ${model} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} | ${s("steps_retried")} / ${s("steps_recovered")} |`);
   }
 }
 

@@ -23,6 +23,7 @@
 //        [--modes loop,phased] [--reps 5] [--tasks t01,t02] [--out bench/results/<name>] \
 //        [--loop-timeout-ms 600000] [--fanout-batch 0] [--keep-streams] [--answer-step 3]
 //        [--answer-model provider/id]   (phased only: a different model for the answer step)
+//        [--retry-empty 1]   (phased: re-run a step with no output, up to N times)
 //        [--defer-answer]  then  node bench/run.mjs --answer-pass <out>   (two-pass hybrid)
 //        node bench/run.mjs --answer-pass <dir> --out <new> [--answer-step N]   (re-answer saved workers)
 import { createJiti } from "jiti";
@@ -61,6 +62,11 @@ const KEEP_STREAMS = argv.includes("--keep-streams"); // save each pi session's 
 // told never to read it as empty or zero.
 const ANSWER_STEP = Number(opt("--answer-step", "3"));
 if (![1, 2, 3].includes(ANSWER_STEP)) throw new Error("--answer-step must be 1, 2 or 3");
+// Phased workers: re-run a prescribed step whose call produced no real tool output, up to
+// this many times, before the answer step sees the results. Code, not the answer model,
+// owns a missing result. 0 reproduces every run before 2026-12-21's retry change.
+const RETRY_EMPTY = Number(opt("--retry-empty", "1"));
+if (!Number.isInteger(RETRY_EMPTY) || RETRY_EMPTY < 0) throw new Error("--retry-empty must be a whole number >= 0");
 // Hybrid phased runs: the workers use the --models model, the answer step uses this one.
 // Unset = the same model does both, as in every run before 2026-12-21's hybrid.
 const ANSWER_MODEL = opt("--answer-model", "");
@@ -178,13 +184,36 @@ async function runPhased(model, task, storeDir) {
   } finally {
     process.chdir(cwd);
   }
-  const collectWall = Date.now() - t0;
 
   // Statuses and verbatim output as the collection store filed them (the issue asks for
-  // no_call/abort from the store; answer step 2 reads its evidence from here too).
+  // no_call/abort from the store; the answer step reads its evidence from here too).
   const idx = join(storeDir, "index.jsonl");
-  const store = existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-  const recFor = (step) => store.find((x) => x.tool === step.tool && JSON.stringify(x.args) === JSON.stringify(step.args));
+  const readStore = () => (existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const sameCall = (x, step) => x.tool === step.tool && JSON.stringify(x.args) === JSON.stringify(step.args);
+  // A step's evidence: its newest record with real output, else its newest record.
+  const recFor = (step) => {
+    const recs = store.filter((x) => sameCall(x, step));
+    return [...recs].reverse().find((x) => x.scout_note !== undefined) ?? recs[recs.length - 1];
+  };
+  let store = readStore();
+  const firstStore = store;
+
+  // Retry, in code, every step whose call left no real tool output.
+  const retried = new Set();
+  for (let attempt = 1; attempt <= RETRY_EMPTY; attempt++) {
+    const empty = task.steps.filter((step) => recFor(step)?.scout_note === undefined);
+    if (empty.length === 0) break;
+    for (const step of empty) retried.add(JSON.stringify(step));
+    process.chdir(FIXTURE);
+    try {
+      await fanout.execute("bench", { jobs: empty.map((st) => ({ tool: st.tool, args: st.args, node: "local" })) });
+    } finally {
+      process.chdir(cwd);
+    }
+    store = readStore();
+  }
+  const recovered = [...retried].filter((k) => recFor(JSON.parse(k))?.scout_note !== undefined).length;
+  const collectWall = Date.now() - t0;
   // The store keeps scout_note only when the runner lifted real tool output from the stream.
   const realOutput = (rec) => {
     if (!rec || rec.scout_note === undefined) return null;
@@ -206,17 +235,22 @@ async function runPhased(model, task, storeDir) {
   const prompt = `Question: ${task.question}\n\nTool results:\n\n${evidence}\n\nAnswer the question.`;
   const synthSystem = synthSystemFor(ANSWER_STEP);
   const answerModel = ANSWER_MODEL || model;
-  const count = (st) => store.filter((x) => x.status === st).length;
+  // Status counts are from the first attempt, so they compare with runs made before retries.
+  const count = (st) => firstStore.filter((x) => x.status === st).length;
   const phasedInfo = {
     job_statuses: results.map((r) => r.status),
-    store_records: store.length,
+    store_records: firstStore.length,
+    retry_empty: RETRY_EMPTY,
+    steps_retried: retried.size,
+    steps_recovered: recovered,
+    retry_calls: store.length - firstStore.length,
     done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
     unknown: count("unknown"), error: count("error"), seam: count("seam"),
     answer_step: ANSWER_STEP,
     answer_model: answerModel,
     steps_with_output: ANSWER_STEP >= 2 ? usable : null,
   };
-  const workers = { tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0), model_calls: results.length + 1 };
+  const workers = { tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0), model_calls: store.length + 1 };
   if (DEFER_ANSWER) {
     return { outcome: "answer_pending", final: "", ...workers, wall_ms: collectWall, phased: { ...phasedInfo, synth_wall_ms: null, pending: { system: synthSystem, prompt } } };
   }
@@ -293,7 +327,7 @@ mkdirSync(OUT, { recursive: true });
 const runsFile = join(OUT, "runs.jsonl");
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
   started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
-  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, answer_model: ANSWER_MODEL || null, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
+  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, answer_model: ANSWER_MODEL || null, retry_empty: RETRY_EMPTY, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
   node: process.version,
 }, null, 2) + "\n");
 

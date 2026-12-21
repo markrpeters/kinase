@@ -7,9 +7,9 @@
 
 ### Phased mode: subagent statuses from the collection store
 
-| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done |
-|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 255 | 99% | 0% | 0% | 0% | 1% | 0% | 48/50 | 44/48 |
+| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
+|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 255 | 99% | 0% | 0% | 0% | 1% | 0% | 48/50 | 44/48 | 0 / 0 |
 
 ### Loop mode: how runs ended
 
