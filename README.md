@@ -28,7 +28,8 @@ First measurement ([bench/RESULTS.md](bench/RESULTS.md), 5- and 6-step read-only
 runs per mode): `lfm2` 1.2B answered 0% in one open loop and 40% as prescribed calls;
 `qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
 effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers ran
-nearly every prescribed call correctly; what still fails is the final answer step.
+nearly every prescribed call correctly; what failed was the final answer step. With the
+1.2B making the calls and the 9B writing the answer, the same tasks scored 86%.
 
 ## Architecture
 

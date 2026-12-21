@@ -80,11 +80,43 @@ intervals overlapping). So the 1.2B model's limit in phased mode is the answer s
 reasoning over five correct results (sums, counts, picking the right item; t01, t03 and
 t05 stayed at 0 of 5), not making the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
 
+### Hybrid: 1.2B workers, 9B answer step (2026-12-21, two passes)
+
+The same phased tasks with `lfm2` 1.2B making every prescribed call and `qwen3.5` 9B
+writing the answer (`--answer-model`, answer step 2). The server holds one model at a
+time, so it ran in two passes: all worker steps with the 1.2B loaded, then every answer
+step with the 9B loaded (`--defer-answer`, then `--answer-pass`).
+
+| workers | answer step | n | correct | rate | 95% CI | lenient | mean wall |
+|---|---|---|---|---|---|---|---|
+| lfm2 1.2B | lfm2 1.2B | 50 | 20 | 40% | 28–54% | 44% | 2.1 s |
+| lfm2 1.2B | qwen3.5 9B | 50 | 43 | **86%** | 74–93% | 98% | 7.2 s |
+| qwen3.5 9B | qwen3.5 9B | 50 | 46 | 92% | 81–97% | 98% | 18.0 s |
+
+This supports the split: the 1.2B model makes the calls, a bigger model (or code) does the
+reasoning. Swapping only the answer step took the 1.2B pipeline from 40% to 86%, level
+with the all-9B phased run within the intervals, at well under half its wall time (the
+hybrid's time leaves out the one model swap).
+
+The 7 misses, from reading each reply and the evidence its answer step was given:
+
+- 3 right answers with no `ANSWER:` line (t05 r4, t08 r3, t08 r5): the 9B's format slip,
+  the same 3-in-50 rate as its own phased run.
+- 2 where a worker step carried no output (t05 r1 and r3, the `grep` for `ERROR E402`):
+  the answer step read the missing result as zero matches and answered 0.
+- 2 where a worker's `grep` for `- db` returned "No matches found" (t10 r2 and r4). The
+  prescribed call matches three files every time it runs as written, so the worker most
+  likely changed its arguments; the per-run stores, not shared, would show how. Checking a
+  worker's arguments against the prescribed ones is issue #3.
+
+Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass alone).
+
 ### Not measured
 
 - `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
 - Why the 1.2B model's prescribed calls ended `abort` or `unknown` (the stores were not
   shared).
+- Whether the answer step should treat a missing result as unknown rather than zero.
 - The 9B model's phased score with answer step 2 (its `unknown` steps were 2 of 255, so
   little change is expected).
 - Tasks longer than 6 steps.

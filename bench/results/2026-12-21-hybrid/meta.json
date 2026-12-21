@@ -1,0 +1,28 @@
+{
+  "started": "2026-12-21T19:19:47.171Z",
+  "models": [
+    "llamacpp/lfm2-1.2b-tool_q8_0"
+  ],
+  "modes": [
+    "phased"
+  ],
+  "reps": 5,
+  "tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+  ],
+  "loop_timeout_ms": 600000,
+  "fanout_batch": 0,
+  "answer_step": 2,
+  "answer_model": "llamacpp/qwen3.5_9b-UD-Q4_K_XL",
+  "pi": "1.5.0",
+  "node": "v24.21.0"
+}
