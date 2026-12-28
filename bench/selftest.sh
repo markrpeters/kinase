@@ -13,7 +13,8 @@ PORT="${MOCK_LLM_PORT:-11999}"
 TMP="$(mktemp -d)"
 trap 'kill $MOCK 2>/dev/null || true; rm -rf "$TMP"' EXIT
 sed "s#127.0.0.1:11999#127.0.0.1:$PORT#" bench/mock-models.json > "$TMP/models.json"
-node bench/mock-llm.mjs --port "$PORT" 2> "$TMP/mock.log" &
+# --forbid: the mock counts any request that names this repository's folder
+node bench/mock-llm.mjs --port "$PORT" --forbid "$PWD" 2> "$TMP/mock.log" &
 MOCK=$!
 for _ in $(seq 50); do grep -q listening "$TMP/mock.log" && break; sleep 0.1; done
 grep -q listening "$TMP/mock.log" || { echo "mock-llm did not start:"; cat "$TMP/mock.log"; exit 1; }
@@ -35,7 +36,8 @@ node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased
 node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
 # re-answer those saved workers with answer step 3 (missing results marked unknown)
 node bench/run.mjs --answer-pass "$TMP/twopass" --out "$TMP/reanswer" --keep-streams >> "$TMP/twopass.log"
-node - "$TMP/out/runs.jsonl" <<'JS'
+STATS="$(node -e 'fetch(process.argv[1]).then((r) => r.text()).then((t) => console.log(t))' "http://127.0.0.1:$PORT/stats")"
+node - "$TMP/out/runs.jsonl" "$STATS" <<'JS'
 const runs = require("node:fs").readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map(JSON.parse);
 const of = (m, mode) => runs.filter((r) => r.model === m && r.mode === mode);
 const fails = [];
@@ -122,6 +124,11 @@ if (ra.length !== 10 || ra.some((r) => r.phased?.answer_step !== 3 || r.phased?.
   const texts = fs.readdirSync(sdir).flatMap((d) => fs.readdirSync(path.join(sdir, d)).filter((f) => f.endsWith(".ndjson")).map((f) => fs.readFileSync(path.join(sdir, d, f), "utf8")));
   if (!texts.some((t) => t.includes("its result is unknown"))) fails.push("re-answer: no prompt marked a missing result as unknown");
   if (texts.some((t) => t.includes("[no output]"))) fails.push("re-answer: a step-2 marker survived the move to step 3");
+}
+// no prompt may tell a model where the repository is (pi's docs path once did)
+{
+  const st = JSON.parse(process.argv[3]);
+  if (!(st.requests > 0) || st.forbidden !== 0) fails.push(`repo path: ${st.forbidden} of ${st.requests} model requests named the repository's folder`);
 }
 if (fails.length) { console.error("\nSELFTEST FAILED\n  " + fails.join("\n  ")); process.exit(1); }
 console.log("\nSELFTEST OK");

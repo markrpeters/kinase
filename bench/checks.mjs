@@ -22,7 +22,7 @@ export async function pathResolver(piPkgDir) {
   return fallbackResolve;
 }
 export function fallbackResolve(p, cwd) {
-  let s = String(p).replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, " ");
+  let s = String(p).replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ");
   if (s.startsWith("@")) s = s.slice(1);
   if (s.startsWith("file://")) {
     try { s = fileURLToPath(s); } catch { /* leave as typed */ }
@@ -38,8 +38,10 @@ const isOutside = (root, abs) => {
 };
 
 // Every path-like argument pi's read, grep and ls take is `path`; a call with no path works
-// in the cwd, which is inside.
-export function fixtureEscapes(stdout, fixture, resolvePath) {
+// in the cwd, which is inside. `allowed` lists more folders that hold nothing of the
+// benchmark (the temp folder around the fixture, pi's own docs copy): looking there is
+// harmless and is not counted.
+export function fixtureEscapes(stdout, fixture, resolvePath, allowed = []) {
   let n = 0;
   for (const line of String(stdout).split("\n")) {
     let e;
@@ -47,7 +49,8 @@ export function fixtureEscapes(stdout, fixture, resolvePath) {
     if (e?.type !== "tool_execution_start") continue;
     const p = e.args?.path;
     if (typeof p !== "string" || p === "") continue;
-    if (isOutside(fixture, resolvePath(p, fixture))) n++;
+    const abs = resolvePath(p, fixture);
+    if ([fixture, ...allowed].every((root) => isOutside(root, abs))) n++;
   }
   return n;
 }
@@ -74,18 +77,33 @@ export function liftedCallArgs(stdout) {
 // A pattern with no regex characters matches the same lines with literal on or off.
 export const plainPattern = (p) => typeof p === "string" && !/[\\^$.*+?()[\]{}|]/.test(p);
 
+// pi converts string arguments before it runs a tool ("false" -> false, "5" -> 5), while
+// the stream records them as sent; compare them as pi will use them.
+export const asRun = (v) => (v === "true" ? true : v === "false" ? false : typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v);
+// Values of pi's own defaults (pi 1.5.0 read/grep/ls): an extra key set to one of these
+// gives the same output as leaving it out.
+const DEFAULTS = {
+  read: { offset: [0, 1], limit: [2000] },
+  grep: { limit: [100], context: [0], ignoreCase: [false] },
+  ls: { limit: [500] },
+};
+
 // Whether a worker's call is the prescribed one. `path` is compared as the file pi would
 // open (so "./x", "x/", "@x" and the absolute path of x are the same). Every other value,
 // grep patterns included, must be exactly the prescribed one. An extra key passes only if
-// it changes nothing: null, ignoreCase false, or literal either way on a plain pattern.
-// Anything else extra (a limit, a context, an offset, even 0) may change the output.
-export function argsMatch(actual, prescribed, cwd, resolvePath = fallbackResolve) {
+// it changes nothing: null, the tool's own default (grep context 0, read offset 1, a limit
+// equal to the default, ignoreCase false), or literal either way on a plain pattern.
+// Anything else extra (a smaller limit, a context of 2, even limit 0) may change the output.
+export function argsMatch(actual, prescribed, cwd, resolvePath = fallbackResolve, tool = "") {
   if (!actual || typeof actual !== "object" || Array.isArray(actual)) return false;
   const plain = plainPattern(prescribed.pattern);
-  const neutral = (k, v) =>
-    v === null || v === undefined || (k === "ignoreCase" && v === false) || (k === "literal" && plain && typeof v === "boolean");
+  const defaults = DEFAULTS[tool] ?? { ignoreCase: [false] };
+  const neutral = (k, raw) => {
+    const v = asRun(raw);
+    return v === null || v === undefined || (defaults[k] ?? []).includes(v) || (k === "literal" && plain && typeof v === "boolean");
+  };
   for (const [k, v] of Object.entries(prescribed)) {
-    const a = actual[k];
+    const a = k === "path" ? actual[k] : asRun(actual[k]);
     if (a === undefined || a === null) {
       if (k === "literal" && plain) continue;
       return false;

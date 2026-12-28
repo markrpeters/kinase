@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { scoreAnswer } from "./score.mjs";
+import { finalVerdict } from "./verdicts.mjs";
 
 const dir = process.argv[2];
 if (!dir) throw new Error("usage: node bench/rescore.mjs <results dir>");
@@ -17,17 +18,9 @@ const verdicts = JSON.parse(readFileSync(new URL("./adjudications.json", import.
 const verdictFor = (r) => verdicts.find((v) => v.mode === r.mode && v.task === r.task && v.rep === r.rep);
 let changed = 0, adjudicated = 0;
 const out = runs.map((r) => {
-  const s = scoreAnswer(r.final, tasks.get(r.task));
   const v = verdictFor(r);
-  // A run the harness marked contaminated (a loop call outside the fixture) stays not passed.
-  if (r.contaminated) Object.assign(s, { scorer_correct: s.correct, correct: false, contaminated: true });
-  if (v) {
-    adjudicated++;
-    s.scorer_correct = s.correct;
-    s.correct = v.correct;
-    s.adjudicated = v.reason;
-    if (v.contaminated) s.contaminated = true;
-  }
+  if (v) adjudicated++;
+  const s = finalVerdict(r, scoreAnswer(r.final, tasks.get(r.task)), v);
   if (s.correct !== r.correct) {
     changed++;
     console.log(`${r.model} ${r.mode} ${r.task} r${r.rep}: ${r.correct ? "PASS" : "fail"} -> ${s.correct ? "PASS" : "fail"}${v ? " (hand verdict)" : ""}  ${JSON.stringify((s.answer ?? "").slice(0, 90))}`);

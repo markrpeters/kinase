@@ -35,6 +35,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { argsMatch, fixtureEscapes as escapesIn, liftedCallArgs, pathResolver } from "./checks.mjs";
 import { scoreAnswer } from "./score.mjs";
+import { finalVerdict } from "./verdicts.mjs";
 
 const BENCH = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(BENCH, "..");
@@ -114,7 +115,8 @@ if (!process.env.PI_PACKAGE_DIR && existsSync(join(PI_PKG, "package.json"))) {
   PI_DOCS_MOVED = true;
 }
 const resolvePath = await pathResolver(PI_PKG);
-const fixtureEscapes = (stdout) => escapesIn(stdout, FIXTURE, resolvePath);
+// Looking around the fixture's own temp folder or in pi's docs copy is harmless.
+const fixtureEscapes = (stdout) => escapesIn(stdout, FIXTURE, resolvePath, [TMP_ROOT, ...(PI_DOCS_MOVED ? [process.env.PI_PACKAGE_DIR] : [])]);
 const PI = process.env.RUNNER_PI_BIN ?? resolve(REPO, "node_modules/.bin/pi");
 const TOOLS = ["read", "grep", "ls"];
 
@@ -269,13 +271,13 @@ async function runPhased(model, task, storeDir) {
     if (ANSWER_STEP === 1) return true;
     const sp = streamsFor(step);
     if (sp.length !== store.filter((x) => sameCall(x, step)).length) return false;
-    return argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath);
+    return argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath, step.tool);
   };
   // Real output from a call that paired up with its stream but used other arguments.
   const mismatched = (step, rec, k) => {
     if (ANSWER_STEP === 1 || rec?.scout_note === undefined) return false;
     const sp = streamsFor(step);
-    return sp.length === store.filter((x) => sameCall(x, step)).length && !argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath);
+    return sp.length === store.filter((x) => sameCall(x, step)).length && !argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath, step.tool);
   };
   // A step's evidence: its newest record with real output from the prescribed call, else its
   // newest record (which then carries no output).
@@ -480,9 +482,8 @@ for (const model of MODELS) {
           if (e?.fatal) throw e; // a setup fault that would spoil every run: stop here
           r = { outcome: "harness_error", final: "", tool_calls: 0, wall_ms: 0, stderr_tail: String(e?.stack ?? e).slice(-500) };
         }
-        const score = scoreAnswer(r.final, task);
         // A loop run that reached outside the fixture may have read the answers: not a pass.
-        if (mode === "loop" && r.fixture_escapes > 0) Object.assign(score, { scorer_correct: score.correct, correct: false, contaminated: true });
+        const score = finalVerdict({ mode, ...r }, scoreAnswer(r.final, task));
         const rec = { model, mode, task: task.id, rep, steps: task.steps.length, ...score, ...r, ts: new Date().toISOString() };
         appendFileSync(runsFile, JSON.stringify(rec) + "\n");
         console.log(`[${n}/${total}] ${model} ${mode.padEnd(6)} ${task.id} r${rep}  ${r.outcome === "answer_pending" ? "pending" : score.correct ? "PASS" : "fail"}  outcome=${r.outcome} calls=${r.tool_calls} ${r.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);

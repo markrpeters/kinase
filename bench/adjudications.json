@@ -63,7 +63,7 @@
       "task": "t02",
       "rep": 3,
       "correct": false,
-      "reason": "Evidence contaminated: the worker's grep for 'port: 8090' searched the repository instead of the fixture and returned lines from bench/tasks.json and from the 1.2B results files, including a correct t02 reply. The 9B's answer is right, and calls 2, 4 and 5 are exact fixture output carrying every fact, but the run is not counted as a pass.",
+      "reason": "Evidence contaminated: the worker's grep for 'port: 8090' searched the repository instead of the fixture. Besides the real fixture line it returned lines from bench/tasks.json, the 1.2B results file and its rescored copy (including a 1.2B t02 reply naming all four expected facts), and the hybrid's own results file being written. The 9B's answer is right, and calls 2, 4 and 5 are exact fixture output carrying every fact, but the run is not counted as a pass.",
       "contaminated": true
     },
     {
@@ -114,6 +114,22 @@
       "rep": 5,
       "correct": false,
       "reason": "Rule 1: never says which component the runbook blames for E300; queue appears only as infrastructure Bram Okafor owns."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 2,
+      "correct": false,
+      "reason": "Rules 2 and 4: below the answer it re-writes the calls with notes that the cache depends on db, and its call 2 output lists only api where the real output lists api, billing and worker."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t04",
+      "rep": 2,
+      "correct": false,
+      "reason": "Rule 1: never says E300 is the code that appears most often; it only says E300 appears in the worker log (as t04 r5 leaves an asked part unsaid)."
     }
   ]
 }

@@ -28,6 +28,10 @@ const PORT = Number(opt("--port", "11999"));
 const TASKS = JSON.parse(readFileSync(resolve(opt("--tasks", new URL("./tasks.json", import.meta.url).pathname)), "utf8")).tasks;
 const FAIL = Number(opt("--fail-rate", "0.3"));
 const LOOP_CAP = 30; // flaky loop mode: keep calling up to this many tool calls
+// --forbid <text>: count requests whose body contains it (the self-test passes the repo
+// path, so a prompt that tells a model where the repository is shows up); GET /stats.
+const FORBID = opt("--forbid", "");
+const stats = { requests: 0, forbidden: 0 };
 
 // deterministic pseudo-random in [0,1) from a string key
 const rand = (key) => {
@@ -65,10 +69,11 @@ function decide(body) {
       const r = rand(`runner|${model}|${tool}|${argsJson}|${nth(`r|${model}|${tool}|${argsJson}`)}`);
       if (flaky && r < FAIL / 2) return { text: `{"tool":"${tool}","args":${argsJson}}\nThe call returned the expected data.\nDONE` };
       if (flaky && r < FAIL) return { text: "I cannot run this tool with these arguments.\nABORT arguments look wrong" };
-      // flaky: sometimes calls with other arguments than it was told (reads the README, or
-      // searches the folder above the fixture), then reports that output with DONE, so the
+      // flaky: sometimes calls with other arguments than it was told (reads the README or
+      // /etc/hosts, searches the folder around the fixture, or lists the folder above that;
+      // /etc/hosts and the folder above are outside), then reports that output with DONE, so the
       // harness must check the call
-      if (flaky && r < FAIL * 1.5) return { call: { name: tool, args: JSON.stringify({ ...JSON.parse(argsJson), path: tool === "read" ? "README.md" : ".." }) } };
+      if (flaky && r < FAIL * 1.5) return { call: { name: tool, args: JSON.stringify({ ...JSON.parse(argsJson), path: tool === "read" ? (r < FAIL * 1.25 ? "README.md" : "/etc/hosts") : tool === "ls" ? "../.." : ".." }) } };
       return { call: { name: tool, args: argsJson } };
     }
     // flaky: sometimes reports the real result but forgets the DONE line (-> unknown)
@@ -101,7 +106,7 @@ function decide(body) {
   // flaky: sometimes looks in the folder above the fixture first, then does the plan and
   // answers right; the harness must count the call and not pass the run
   const peek = flaky && r < FAIL * 1.3 ? 1 : 0;
-  if (peek && k === 0) return { call: { name: "ls", args: JSON.stringify({ path: ".." }) } };
+  if (peek && k === 0) return { call: { name: "ls", args: JSON.stringify({ path: "../.." }) } };
   if (k - peek < task.steps.length) {
     const s = task.steps[k - peek];
     return { call: { name: s.tool, args: JSON.stringify(s.args) } };
@@ -138,6 +143,11 @@ function respond(res, body, d) {
 }
 
 const server = createServer((req, res) => {
+  if (req.method === "GET" && req.url?.endsWith("/stats")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(stats));
+    return;
+  }
   if (req.method === "POST" && req.url?.endsWith("/reset")) {
     seen.clear();
     loopDraw.clear();
@@ -158,6 +168,8 @@ const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
   req.on("end", () => {
+    stats.requests++;
+    if (FORBID && raw.includes(FORBID)) stats.forbidden++;
     let body;
     try {
       body = JSON.parse(raw);

@@ -13,9 +13,9 @@
 
 ### Loop mode: how runs ended
 
-| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture |
-|---|---|---|---|---|---|---|---|
-| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 50 | 49 | 1 | 0 | 0 | 0 | not checked |
+| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture | not passed: called outside |
+|---|---|---|---|---|---|---|---|---|
+| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 50 | 49 | 1 | 0 | 0 | 0 | not checked | 0 |
 
 ### Per task (correct / n)
 

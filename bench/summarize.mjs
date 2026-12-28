@@ -49,11 +49,11 @@ if (phased.length) {
 const loop = runs.filter((r) => r.mode === "loop");
 if (loop.length) {
   out.push("\n### Loop mode: how runs ended\n");
-  out.push("| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture |");
-  out.push("|---|---|---|---|---|---|---|---|");
+  out.push("| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture | not passed: called outside |");
+  out.push("|---|---|---|---|---|---|---|---|---|");
   for (const [model, rs] of group(loop, (r) => r.model)) {
     const ok = rs.filter((r) => r.outcome === "ok");
-    out.push(`| ${model} | ${rs.length} | ${ok.filter((r) => r.correct).length} | ${ok.filter((r) => r.has_answer_line && !r.correct).length} | ${ok.filter((r) => !r.has_answer_line).length} | ${ok.filter((r) => (r.tool_calls ?? 0) === 0).length} | ${rs.length - ok.length} | ${rs.some((r) => r.fixture_escapes != null) ? rs.reduce((a, r) => a + (r.fixture_escapes ?? 0), 0) : "not checked"} |`);
+    out.push(`| ${model} | ${rs.length} | ${ok.filter((r) => r.correct).length} | ${ok.filter((r) => r.has_answer_line && !r.correct && !r.contaminated).length} | ${ok.filter((r) => !r.has_answer_line).length} | ${ok.filter((r) => (r.tool_calls ?? 0) === 0).length} | ${rs.length - ok.length} | ${rs.some((r) => r.fixture_escapes != null) ? rs.reduce((a, r) => a + (r.fixture_escapes ?? 0), 0) : "not checked"} | ${rs.filter((r) => r.contaminated).length} |`);
   }
 }
 

@@ -27,7 +27,7 @@ gets per-job results back, and never has to take a small model's word for anythi
 is read from the subprocess event stream, and a `DONE` with zero tool calls is `no_call`.
 
 First measurement ([bench/RESULTS.md](bench/RESULTS.md), 5- and 6-step read-only tasks, 50
-runs per mode): `lfm2` 1.2B answered 0% in one open loop and 14% as prescribed calls;
+runs per mode): `lfm2` 1.2B answered 0% in one open loop and 12% as prescribed calls;
 `qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
 effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers returned
 tool output for nearly every prescribed call, though some calls used other arguments; when

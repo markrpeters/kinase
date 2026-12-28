@@ -81,7 +81,7 @@ wording (the 2026-12-21 re-run and hybrid); `--answer-step 1` reproduces the fir
 2026-12-21 runs, where only `done` results were used. From answer step 2 on, a worker's
 output counts only if the call that produced it used the prescribed arguments, read from
 the worker's own stream (paths compared by pi's own path rules, everything else exactly;
-an extra key passes only if it changes nothing, so even `limit: 0` fails); otherwise the
+an extra key passes only if it changes nothing, so even `limit: 0` fails while `limit` at the tool's default passes); otherwise the
 step counts as having no output (and is retried), and the summary counts it as a step
 with wrong arguments. The checks live in `checks.mjs`, with unit tests in
 `test/run-bench-checks.mjs`. `--retry-empty N` (default 1; 0 and the
@@ -106,8 +106,12 @@ every score can be re-checked by hand. Models work in a copy of `fixture/` in a 
 benchmark (tasks, answers, earlier results) sits around it, and pi is pointed at a copy of
 its own docs (`PI_PACKAGE_DIR`), so its system prompt does not name a folder in this
 repository. A model can still type an absolute path, so the summary counts every call
-whose path resolves outside the fixture; a loop run with such a call is not counted as a
-pass, and a phased worker's output from such a call is never used. The temporary folders
+whose path resolves (by pi's own rules) outside the fixture's temporary folder and pi's
+docs copy; a loop run with such a call is not counted as a pass, whatever a hand verdict
+says, and a phased worker's output from any path but the prescribed one is never used.
+Arguments are compared as pi runs them (`"false"` as false, `"1"` as 1), and an extra key
+set to the tool's own default passes. With `--answer-step 1`, kept to reproduce the
+first runs, worker output is used without the argument or path check. The temporary folders
 are removed on exit and on Ctrl+C. One `--out` folder holds one run: the harness
 refuses a folder that already has `runs.jsonl`. `meta.json` records the settings and the
 git commit (and whether the tree had other changes); an answer pass writes its own meta.
