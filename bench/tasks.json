@@ -55,7 +55,7 @@
         { "tool": "read", "args": { "path": "teams/team-lyra.md" } }
       ],
       "expect": ["E300", "queue", "Bram Okafor"],
-      "forbid": [],
+      "forbid": ["db", "E402", "E511"],
       "canonical": "E300, blamed on the queue, owned by team-lyra led by Bram Okafor"
     },
     {
@@ -98,7 +98,7 @@
         { "tool": "read", "args": { "path": "teams/team-lyra.md" } }
       ],
       "expect": ["team-lyra", "lyra-primary"],
-      "forbid": ["orion-primary", "vega-primary"],
+      "forbid": ["orion-primary", "vega-primary", "team-orion", "team-vega"],
       "canonical": "team-lyra, pager lyra-primary"
     },
     {
@@ -112,7 +112,7 @@
         { "tool": "read", "args": { "path": "teams/team-vega.md" } }
       ],
       "expect": ["0.7.5", "8099", "redis", "Chen Wu"],
-      "forbid": ["postgres", "rabbitmq"],
+      "forbid": ["postgres", "postgresql", "rabbitmq", "Ada Reyes"],
       "canonical": "version 0.7.5, port 8099, depends on cache (redis), team lead Chen Wu"
     },
     {
@@ -140,7 +140,7 @@
         { "tool": "read", "args": { "path": "infra/db.yaml" } }
       ],
       "expect": ["db", "5432", "team-vega"],
-      "forbid": ["tie", "cache", "queue"],
+      "forbid": ["tie", "tied", "cache", "queue"],
       "canonical": "db, port 5432, owned by team-vega"
     }
   ]

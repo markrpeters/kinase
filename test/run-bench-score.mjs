@@ -38,6 +38,19 @@ check("score: alternatives in an expect entry", (() => {
   const x = { expect: [["postgres", "postgresql"], "15"], forbid: [] };
   return scoreAnswer("ANSWER: PostgreSQL 15", x).correct && scoreAnswer("ANSWER: postgres 15", x).correct && !scoreAnswer("ANSWER: mysql 15", x).correct;
 })());
+check("score: answer paragraph ends at a blank line (echoed tool output below is ignored)", (() => {
+  const a = scoreAnswer("ANSWER: api 2.4.1 and search 0.7.5\n\n### call 1: read\nworker 1.9.0", t).correct === true;
+  const b = extractAnswer("ANSWER: api 2.4.1\nand search 0.7.5\n\nlater") === "api 2.4.1 and search 0.7.5";
+  return a && b;
+})());
+check("score: ANSWER line ending in a colon takes the paragraph below it", extractAnswer("ANSWER: For the search service:\n\n1. Version: 0.7.5\n2. Port: 8099\n\nNotes") === "For the search service: 1. Version: 0.7.5 2. Port: 8099");
+check("score: paths and file names are not answers (api/config.yaml, cache.yaml)", (() => {
+  const a = scoreAnswer("ANSWER: services/api/config.yaml and services/search/config.yaml", { expect: ["api", "search"], forbid: [] }).correct === false;
+  const b = scoreAnswer("ANSWER: db on 5432, owned by team-vega (see cache.yaml)", { expect: ["db", "5432", "team-vega"], forbid: ["cache"] }).correct === true;
+  return a && b;
+})());
+check("score: 6 does not match inside 15.6 or 2.6", scoreAnswer("ANSWER: 15.6 lines, 2.6", { expect: ["6"], forbid: [] }).correct === false);
+check("score: lenient ignores '### call N:' labels", scoreAnswer("### call 6: read x\nsomething", { expect: ["6"], forbid: [] }).lenient === false);
 check("score: empty / null text -> wrong, no throw", scoreAnswer(null, t).correct === false && scoreAnswer("", t).correct === false);
 
 const spec = JSON.parse(readFileSync(new URL("../bench/tasks.json", import.meta.url), "utf8"));

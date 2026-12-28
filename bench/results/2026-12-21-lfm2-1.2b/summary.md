@@ -1,15 +1,15 @@
 ### Success rate by model and mode
 
-| model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors |
-|---|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/lfm2-1.2b-tool_q8_0 | loop | 50 | 0 | **0%** | 0–7% | 0% | 0% | 0.1 | 0.9 s | 0 |
-| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 17 | **34%** | 22–48% | 48% | 100% | 5.1 | 2.9 s | 0 |
+| model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors | answer pending |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | loop | 50 | 0 | **0%** | 0–7% | 0% | 0% | 0.1 | 0.9 s | 0 | 0 |
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 11 | **22%** | 13–35% | 44% | 100% | 5.1 | 2.9 s | 0 | 0 |
 
 ### Phased mode: subagent statuses from the collection store
 
-| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
-|---|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/lfm2-1.2b-tool_q8_0 | 255 | 38% | 0% | 20% | 1% | 42% | 0% | 0/50 | 0/0 | 0 / 0 |
+| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 255 | 38% | 0% | 20% | 1% | 42% | 0% | 0/50 | 0/0 | 0 / 0 |
 
 ### Loop mode: how runs ended
 
@@ -24,10 +24,21 @@
 | t01 | 5 | 0/5 | 0/5 |
 | t02 | 5 | 0/5 | 3/5 |
 | t03 | 5 | 0/5 | 0/5 |
-| t04 | 5 | 0/5 | 2/5 |
+| t04 | 5 | 0/5 | 1/5 |
 | t05 | 5 | 0/5 | 0/5 |
 | t06 | 6 | 0/5 | 0/5 |
-| t07 | 5 | 0/5 | 4/5 |
-| t08 | 5 | 0/5 | 2/5 |
-| t09 | 5 | 0/5 | 3/5 |
+| t07 | 5 | 0/5 | 1/5 |
+| t08 | 5 | 0/5 | 1/5 |
+| t09 | 5 | 0/5 | 2/5 |
 | t10 | 5 | 0/5 | 3/5 |
+
+### Hand verdicts (4)
+
+- phased t01 r1: scorer said correct, verdict wrong. Gives api two versions (6 and 2.4.1); 6 is not a version, so the version for api is not stated cleanly.
+- phased t07 r2: scorer said correct, verdict wrong. Lists worker as a second team and gives port 8090 as its pager handle; only team-lyra qualifies.
+- phased t07 r4: scorer said correct, verdict wrong. Says the queue service depends on 'queue and db teams' and gives 8090 as a pager handle; the team list is wrong.
+- phased t10 r4: scorer said correct, verdict wrong. Names db, then says it is not necessarily the main component; the reply takes its own answer back.
+
+### Replies that repeat another task's reply (1)
+
+- phased t02 r3 repeats phased t07 r2

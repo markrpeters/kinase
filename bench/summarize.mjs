@@ -21,25 +21,28 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 
 const out = [];
 out.push("### Success rate by model and mode\n");
-out.push("| model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors |");
-out.push("|---|---|---|---|---|---|---|---|---|---|---|");
+out.push("| model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors | answer pending |");
+out.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
 for (const [key, rs] of group(runs, (r) => `${r.model}\t${r.mode}`)) {
   const [model, mode] = key.split("\t");
   const n = rs.length, k = rs.filter((r) => r.correct).length;
-  const bad = rs.filter((r) => r.outcome !== "ok").length;
-  out.push(`| ${model} | ${mode} | ${n} | ${k} | **${pct(k, n)}** | ${wilson(k, n)} | ${pct(rs.filter((r) => r.lenient).length, n)} | ${pct(rs.filter((r) => r.has_answer_line).length, n)} | ${mean(rs.map((r) => r.tool_calls ?? 0)).toFixed(1)} | ${(mean(rs.map((r) => r.wall_ms ?? 0)) / 1000).toFixed(1)} s | ${bad} |`);
+  // answer_pending is a deferred run waiting for its answer pass, not a failure.
+  const pending = rs.filter((r) => r.outcome === "answer_pending").length;
+  const bad = rs.filter((r) => r.outcome !== "ok" && r.outcome !== "answer_pending").length;
+  out.push(`| ${model} | ${mode} | ${n} | ${k} | **${pct(k, n)}** | ${wilson(k, n)} | ${pct(rs.filter((r) => r.lenient).length, n)} | ${pct(rs.filter((r) => r.has_answer_line).length, n)} | ${mean(rs.map((r) => r.tool_calls ?? 0)).toFixed(1)} | ${(mean(rs.map((r) => r.wall_ms ?? 0)) / 1000).toFixed(1)} s | ${bad} | ${pending} |`);
 }
 
 const phased = runs.filter((r) => r.mode.startsWith("phased") && r.phased);
 if (phased.length) {
   out.push("\n### Phased mode: subagent statuses from the collection store\n");
-  out.push("| model | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |");
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|");
-  for (const [model, rs] of group(phased, (r) => r.model)) {
+  out.push("| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
+  for (const [key, rs] of group(phased, (r) => `${r.model}\t${r.mode}`)) {
+    const [model, mode] = key.split("\t");
     const s = (k) => rs.reduce((a, r) => a + (r.phased[k] ?? 0), 0);
     const calls = s("store_records");
     const clean = rs.filter((r) => r.phased.done === r.steps);
-    out.push(`| ${model} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} | ${s("steps_retried")} / ${s("steps_recovered")} |`);
+    out.push(`| ${model} | ${mode} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} | ${s("steps_retried")} / ${s("steps_recovered")} |`);
   }
 }
 
@@ -64,5 +67,26 @@ for (const [task, rs] of group(runs, (r) => r.task)) {
     return `${xs.filter((r) => r.correct).length}/${xs.length}`;
   });
   out.push(`| ${task} | ${rs[0].steps} | ${cells.join(" | ")} |`);
+}
+// Hand verdicts applied by rescore.mjs (bench/adjudications.json), listed so they can be checked.
+const adj = runs.filter((r) => r.adjudicated);
+if (adj.length) {
+  out.push(`\n### Hand verdicts (${adj.length})\n`);
+  for (const r of adj) out.push(`- ${r.mode} ${r.task} r${r.rep}: scorer said ${r.scorer_correct ? "correct" : "wrong"}, verdict ${r.correct ? "correct" : "wrong"}. ${r.adjudicated}`);
+}
+
+// A reply that repeats another task's reply almost word for word points to crossed answers
+// (a harness or server fault), so flag any pair.
+const norm = (t) => String(t ?? "").replace(/[`*_"]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+const crossed = [];
+for (let i = 0; i < runs.length; i++) {
+  const x = norm(runs[i].final);
+  if (x.length < 90) continue;
+  const w = x.slice(10, 90);
+  for (let j = 0; j < i; j++) if (runs[j].task !== runs[i].task && runs[j].model === runs[i].model && norm(runs[j].final).includes(w)) crossed.push([runs[j], runs[i]]);
+}
+if (crossed.length) {
+  out.push(`\n### Replies that repeat another task's reply (${crossed.length})\n`);
+  for (const [a, b] of crossed) out.push(`- ${b.mode} ${b.task} r${b.rep} repeats ${a.mode} ${a.task} r${a.rep}`);
 }
 console.log(out.join("\n"));
