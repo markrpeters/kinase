@@ -16,22 +16,25 @@ bounded workers.
 
 ## The idea
 
-Small local models (2–9B) fail at open-ended delegation: hand one a whole investigation and
-it loops or invents tool arguments. Hand it one *prescribed* call, "run this tool with
-exactly these arguments and report the result", and it succeeds almost every time. So
+The working hypothesis: small local models fail at open-ended delegation (hand one a whole
+investigation and it loops or invents tool arguments), but hand one a *prescribed* call,
+"run this tool with exactly these arguments and report the result", and it can do that.
+The first measurement below supports this at 1.2B, does not show the failure at 9B, and
+finds the small model weakest at the final answer, not the calls. So
 **code owns** dispatch, concurrency, result extraction and status; **the small model owns**
 one slot: make the call, report it, say `DONE` or `ABORT`. The orchestrator makes one call,
 gets per-job results back, and never has to take a small model's word for anything: status
 is read from the subprocess event stream, and a `DONE` with zero tool calls is `no_call`.
 
 First measurement ([bench/RESULTS.md](bench/RESULTS.md), 5- and 6-step read-only tasks, 50
-runs per mode): `lfm2` 1.2B answered 0% in one open loop and 36% as prescribed calls;
+runs per mode): `lfm2` 1.2B answered 0% in one open loop and 22% as prescribed calls;
 `qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
-effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers ran
-nearly every prescribed call correctly; what failed was the final answer step. With the
-1.2B making the calls and the 9B writing the answer, the same tasks scored 84–90%. These
-runs had no argument checks, coaching or retries on top of the phased split, so the
-numbers are a floor.
+effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers returned
+real tool output for nearly every prescribed call (whether each used the prescribed
+arguments was not checked then); what failed most was the final answer step. With the
+1.2B making the calls and the 9B writing the answer, the same tasks scored 84%. These runs
+had no argument checks, coaching or retries on top of the phased split; those guards may
+raise the scores, which is untested.
 
 ## Architecture
 

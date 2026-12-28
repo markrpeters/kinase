@@ -3,24 +3,45 @@
 ## 2026-12-21: qwen3.5 9B and lfm2 1.2B on llama.cpp
 
 **Setup.** One Ubuntu PC running llama.cpp's `llama-server` (build b11027) as a service in
-router mode, one model loaded at a time. Harness at commit `b13e7b5`, 10 tasks × 5 reps ×
-2 modes = 100 runs per model. The models are the ones that server already had:
+router mode, one model loaded at a time. 10 tasks × 5 reps × 2 modes = 100 runs per model. The models are the ones that server already had:
 `qwen3.5_9b-UD-Q4_K_XL` and `lfm2-1.2b-tool_q8_0`. Issue #2 planned `qwen2.5:7b` and
 `llama3.1:8b`; those were not on the server and were not run.
 
-**Scoring.** The runs were scored as they ran, then scored again by `rescore.mjs` after
-scorer fixes found while reading these runs: a leading `v` on versions, hyphen vs space in
-team names, an answer written on the line below a bare `ANSWER:`, and, for t10, an answer
-that names `db` but calls the result a tie between `cache` and `queue` (t10 now forbids
-`tie`, `cache` and `queue` in the answer line; 7 phased runs that named `db` alongside
-`cache` or `queue`, 6 of them calling it a tie, had been scored right). The fixes apply to every mode alike; the rescored column is the one to quote.
+**Which harness made each result.** Each run used the branch as it stood when it was made.
+None of these runs retried empty steps or checked a worker's arguments; both came later.
+
+| results folder | runs | harness commit | answer step |
+|---|---|---|---|
+| `2026-12-21-qwen3.5-9b` | loop + phased, 100 | `b13e7b5` | 1 |
+| `2026-12-21-lfm2-1.2b` | loop + phased, 100 | `b13e7b5` | 1 |
+| `2026-12-21-lfm2-1.2b-answer2` | phased, 50 | `f157e69` | 2 |
+| `2026-12-21-hybrid` | phased, 50, two passes | `367f325` | 2 |
+| `2026-12-21-hybrid-answer3` | the hybrid's workers, answered again | `4539b0b` | 3 |
+
+One raw 1.2B loop stream (t01) was saved later for diagnosis, at `fe55299`. Every score
+below comes from the current scorer, applied afterwards with `rescore.mjs`; the commit
+titles on the branch quote the scores as they stood then, some of which have since moved.
+
+**Scoring.** The runs were scored as they ran, then scored again by `rescore.mjs` after two
+rounds of scorer fixes, both found by reading the replies. On 2026-12-21: a leading `v` on
+versions, hyphen vs space in team names, an answer written on the line below a bare
+`ANSWER:`, and, for t10, an answer that names `db` but calls the result a tie between
+`cache` and `queue` (t10 now forbids `tie`, `cache` and `queue` in the answer). On
+2026-12-28, after an independent review found nine wrong 1.2B replies scored right: the
+answer is the `ANSWER:` line's paragraph (plus the paragraph below a line that ends in a
+colon), so tool output echoed further down no longer counts; paths and file names are not
+read as answers; `6` no longer matches inside `15.6`; more wrong answers are forbidden for
+t04 and t07; t05 accepts `PostgreSQL`. Five replies the rules still get wrong carry a hand
+verdict with its reason (`adjudications.json`, listed in each `summary.md`). The fixes
+apply to every mode alike and moved only the 1.2B rows; the rescored column is the one to
+quote.
 
 | model | mode | n | correct as run | correct rescored | rescored rate | 95% CI | lenient | mean tool calls | mean wall |
 |---|---|---|---|---|---|---|---|---|---|
 | qwen3.5 9B | loop | 50 | 46 | 49 | **98%** | 90–100% | 98% | 14.1 | 16.0 s |
 | qwen3.5 9B | phased | 50 | 43 | 46 | **92%** | 81–97% | 98% | 5.1 | 18.0 s |
 | lfm2 1.2B | loop | 50 | 0 | 0 | **0%** | 0–7% | 0% | 0.1 | 0.9 s |
-| lfm2 1.2B | phased | 50 | 16 | 17 | **34%** | 22–48% | 48% | 5.1 | 2.9 s |
+| lfm2 1.2B | phased | 50 | 16 | 11 | **22%** | 13–35% | 44% | 5.1 | 2.9 s |
 
 Phased subagent statuses from the collection store (255 calls per model):
 
@@ -35,19 +56,22 @@ model's replies, one absolute path it echoed was replaced with `<repo>`, and the
 addresses and IP addresses it invented were replaced with `<email>` and `<ip>`, so the
 repository's identifier scan passes. No score depends on them.
 
-### These numbers are a floor
+### What governed these runs
 
-Apart from the phased split itself, nothing governed these models: no check that a worker
-made the call it was given (issue #3), no coaching hints when a call goes wrong (issue #4),
-and no retry of a step that came back empty. Every 2026-12-21 run here was made that way.
-The phased and hybrid scores are what the plain split achieves; a harness with those
-guards should do at least as well.
+Apart from the phased split itself, nothing: no check that a worker made the call it was
+given (issue #3), no coaching hints when a call goes wrong (issue #4), and no retry of a
+step that came back empty. The phased and hybrid scores are what the plain split achieved.
+Guards like those may raise them, but that is an expectation, not a measurement.
 
-Retrying empty steps has since been added (`--retry-empty`, on by default, one retry) and
-passes the self-test, but no real model has been run with it yet.
+Since then the harness retries a step that came back empty (`--retry-empty`, one retry by
+default) and, from answer step 2 on, uses a worker's output only when its call used the
+prescribed arguments (otherwise the step counts as empty and is retried). Both pass the
+self-test; no real model has been run with them yet.
 
 ### What it says
 
+- **The README's premise does not hold at 9B on these tasks.** It says models of 2–9B
+  fail when left to plan; this 9B model planned fine.
 - **The 9B model does not need phasing on these tasks.** It finished the open loop 49 of
   50 times, using about 14 tool calls for a 5–6 step task. Phased mode was no better (46
   of 50; the intervals overlap). Of its 4 phased misses, 3 were right answers that left
@@ -58,9 +82,9 @@ passes the self-test, but no real model has been run with it yet.
   and then invented facts (port 8080, version 1.2.3). A saved raw stream of one such run
   (t01, at `fe55299`) shows one plain-text reply that ends normally, with no tool call
   attempted and nothing hidden in a reasoning field, so this is the model's behaviour, not
-  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 17 of
+  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 11 of
   50. That is the README's claim, measured for this model.
-- **But 34% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
+- **But 22% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
   prescribed calls came back `done` (though nearly all of them really ran; see the re-run
   below). Most misses are in the answer step itself: sums and counts done wrong (8081 +
   8085 given as 8024) and the wrong item picked.
@@ -83,15 +107,16 @@ collection store, and a plain `no output` marker for the rest.
 
 | model | mode | answer step | n | correct | rate | 95% CI | lenient |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 17 | 34% | 22–48% | 48% |
-| lfm2 1.2B | phased | 2 | 50 | 18 | **36%** | 24–50% | 44% |
+| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 11 | 22% | 13–35% | 44% |
+| lfm2 1.2B | phased | 2 | 50 | 15 | **30%** | 19–44% | 38% |
 
-With the fix, 254 of 255 prescribed calls handed real tool output to the answer step: the
-workers ran almost every call correctly, and the `abort` and `unknown` statuses were
-mostly the model misreporting a call that worked. Yet the score did not move (34% to 36%).
-So the 1.2B model's limit in phased mode is the answer step, reasoning over five correct
-results (sums, counts, picking the right item; t01, t03 and t05 stayed at 0 of 5), not
-making the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
+With the fix, 254 of 255 prescribed calls handed real tool output to the answer step, so
+most `abort` and `unknown` statuses were the model misreporting a call that returned
+output. Whether each call used the prescribed arguments was not checked in these runs, and
+the t10 runs in the hybrid below suggest some did not. The score rose from 22% to 30%,
+inside both intervals. So the 1.2B model's main limit in phased mode is the answer step,
+reasoning over the five results (sums, counts, picking the right item; t01, t03, t05 and
+t06 stayed at 0 of 5), more than getting output from the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
 
 ### Hybrid: 1.2B workers, 9B answer step (2026-12-21, two passes)
 
@@ -105,15 +130,21 @@ unknown and tells the answer step never to read it as zero (`--answer-pass <dir>
 
 | workers | answer step | n | correct | rate | 95% CI | lenient | mean wall |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 18 | 36% | 24–50% | 44% | 2.1 s |
-| lfm2 1.2B | qwen3.5 9B, step 2 | 50 | 42 | **84%** | 71–92% | 98% | 7.2 s |
-| lfm2 1.2B (same results) | qwen3.5 9B, step 3 | 50 | 45 | **90%** | 79–96% | 98% | 7.7 s |
+| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 15 | 30% | 19–44% | 38% | 2.1 s |
+| lfm2 1.2B | qwen3.5 9B, step 2 | 50 | 42 | **84%** | 71–92% | 96% | 7.2 s |
+| lfm2 1.2B (same results) | qwen3.5 9B, step 3 | 50 | 45 | 90% | 79–96% | 96% | 7.7 s |
 | qwen3.5 9B | qwen3.5 9B, step 1 | 50 | 46 | 92% | 81–97% | 98% | 18.0 s |
 
 This supports the split: the 1.2B model makes the calls, a bigger model (or code) does the
-reasoning. Swapping only the answer step took the 1.2B pipeline from 36% to 84–90%, level
-with the all-9B phased run within the intervals, at well under half its wall time (the
-hybrid's time leaves out the one model swap).
+reasoning. Swapping only the answer step took the 1.2B pipeline from 30% to 84%, level
+with the all-9B phased run within the intervals, at about 40% of its wall time (7.2 s
+against 18.0 s, not counting the model swaps between the two passes).
+
+The rows are not like for like, so read the gaps with care. The 1.2B-only row and the
+hybrid ran on different worker results. The all-9B row is from the earlier harness
+(answer step 1, `b13e7b5`) with its own workers. The 90% row answers the hybrid's own
+worker results again; its 3 extra passes are format slips that did not recur, which is
+run-to-run variance, not an effect of step 3 (see below). Quote 84%.
 
 The misses, from reading each reply and the evidence its answer step was given:
 
@@ -137,6 +168,16 @@ The misses, from reading each reply and the evidence its answer step was given:
 Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass alone) and
 `results/2026-12-21-hybrid-answer3/`.
 
+### One reply that repeats another task's reply
+
+In the first 1.2B phased run, t02 r3's reply is t07 r2's reply from ten runs earlier,
+word for word apart from formatting: it answers the queue question, not the port 8090
+question. It was scored wrong, so no score is inflated. Each answer prompt is built from
+its own task's question and a store made fresh for that run, so the harness is the less
+likely source; a fault in the server's prompt cache is possible but unproven, because that
+run kept no streams. It is the only such pair in the 350 replies here. `summarize.mjs` now
+lists any reply that repeats another task's reply, so a repeat would show up.
+
 ### Not measured
 
 - `qwen2.5:7b` and `llama3.1:8b`, the models the issue planned.
@@ -146,7 +187,10 @@ Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass al
   format slips that came and went here.
 - The 9B model's phased score with answer step 2 or 3 (its `unknown` steps were 2 of 255,
   so little change is expected).
-- Any run with `--retry-empty` on, and any of the guards in issues #3 and #4.
+- Any run with `--retry-empty` on or with the argument check, and the coaching hints in
+  issue #4.
+- Whether a worker in these runs called its tool with other arguments than prescribed
+  (the check came later; the per-run stores and streams were not kept).
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)
@@ -166,6 +210,9 @@ subprocess calling the real `read`, `grep` and `ls` tools over `fixture/`, throu
 Phased subagent statuses from the store: oracle 255 of 255 `done`; flaky 70% `done`, 16%
 `no_call`, 14% `abort`. Of flaky's 14 failed loops, 8 hit the 30-call cap and 6 stopped
 after 2 calls with a wrong answer.
+
+The mock has since learned a fourth planted failure (a call with other arguments than
+prescribed), so a self-test run today gives different flaky rows.
 
 What this shows: the tasks, fixture, tools and scorer agree (the oracle scores 100% in both
 modes, every prescribed step returned its file or matches without error, and every grep

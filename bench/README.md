@@ -72,13 +72,17 @@ on a GPU that is roughly an hour per model; on CPU only, expect many times that.
 Options: `--modes loop|phased`, `--tasks t01,t02`, `--reps N`, `--loop-timeout-ms`
 (default 600000; a loop that has not answered by then counts as a timeout and a failure),
 `--fanout-batch N` (split a task's steps into fanout calls of N, for a server that
-serialises requests anyway), `--keep-streams` (save each loop session's and answer
-step's raw `pi` event stream under `<out>/streams/`, to see why a run came back empty).
+serialises requests anyway), `--keep-streams` (save each loop session's, worker's and
+answer step's raw `pi` event stream under `<out>/streams/`, to see why a run came back empty).
 `--answer-step 3` (default) hands the phased answer step every result for which the runner
 lifted real tool output, whatever status line the worker typed, and marks a step with no
 output as unknown, never empty or zero. `--answer-step 2` is the same without the unknown
 wording (the 2026-12-21 re-run and hybrid); `--answer-step 1` reproduces the first
-2026-12-21 runs, where only `done` results were used. `--retry-empty N` (default 1)
+2026-12-21 runs, where only `done` results were used. From answer step 2 on, a worker's
+output counts only if the call that produced it used the prescribed arguments, read from
+the worker's own stream; otherwise the step counts as having no output (and is retried),
+and the summary's `steps_mismatched` counts it. `--retry-empty N` (default 1; 0 and the
+only choice with `--answer-step 1`)
 re-runs a phased step whose call left no real tool output, up to N times, before the answer
 step sees the results, so code rather than the answer model handles a missing result;
 status counts stay those of the first attempt, and `--retry-empty 0` reproduces runs made
@@ -93,8 +97,16 @@ unloaded to make room fails instead of waiting. A server that holds one model at
 `--models-max 1`) can run the hybrid in two passes instead: load the worker model and run
 with `--defer-answer` (workers only; each answer prompt is stored), then load the answer
 model and run `node bench/run.mjs --answer-pass <out dir>`, which runs and scores every
-pending answer step and keeps the workers-only file as `runs.workers.jsonl`. `runs.jsonl` holds one record per run, including the final
-reply, so every score can be re-checked by hand.
+pending answer step and keeps the workers-only file as `runs.workers.jsonl` (written once,
+never overwritten). `runs.jsonl` holds one record per run, including the final reply, so
+every score can be re-checked by hand. One `--out` folder holds one run: the harness
+refuses a folder that already has `runs.jsonl`. `meta.json` records the settings and the
+git commit (and whether the tree had other changes); an answer pass writes its own meta.
+
+To score old runs again after a scorer change: `node bench/rescore.mjs <results dir>`,
+then `node bench/summarize.mjs <results dir>/rescored`. Replies the scorer's rules get
+wrong carry a hand verdict, with its reason, in `adjudications.json`; the summary lists
+them, and also lists any reply that repeats another task's reply.
 
 ## Testing the harness with no model
 
@@ -104,10 +116,11 @@ bash bench/selftest.sh      # or: just bench-selftest
 
 `mock-llm.mjs` is a scripted OpenAI-compatible server, not a model. `mock/oracle` always
 makes the prescribed call and gives the right answer; `mock/flaky` plants repeatable
-failures (echoing a call as text, typing ABORT, stopping early with a wrong answer,
-looping until the turn cap). The self-test checks that the oracle scores 100% in both
-modes, so the tasks, real tools, fixture and scorer agree, and that the flaky model's
-failures are caught. Its numbers describe the harness, never a model.
+failures (echoing a call as text, typing ABORT, calling with other arguments than
+prescribed, stopping early with a wrong answer, looping until the turn cap). The self-test
+checks that the oracle scores 100% in both modes, so the tasks, real tools, fixture and
+scorer agree, that the flaky model's failures are caught, and that every read step's
+evidence in the saved answer prompts is that step's own file. Its numbers describe the harness, never a model.
 
 `test/run-bench-score.mjs` (part of `npm test`) checks the scorer and that every task's
 canonical answer scores correct against itself.
