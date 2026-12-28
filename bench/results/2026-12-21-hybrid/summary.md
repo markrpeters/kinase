@@ -27,4 +27,4 @@
 
 ### Hand verdicts (1)
 
-- phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) t02 r3: scorer said correct, verdict wrong. Evidence contaminated: the worker's grep searched outside the fixture and returned bench/tasks.json and earlier results with a t02 answer. Not counted as a pass, though the other steps likely carried the answer.
+- phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) t02 r3: scorer said correct, verdict not passed (evidence contaminated). Evidence contaminated: the worker's grep for 'port: 8090' searched the repository instead of the fixture and returned lines from bench/tasks.json and from the 1.2B results files, including a correct t02 reply. The 9B's answer is right, and calls 2, 4 and 5 are exact fixture output carrying every fact, but the run is not counted as a pass.

@@ -27,4 +27,4 @@
 
 ### Hand verdicts (1)
 
-- phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) t02 r3: scorer said correct, verdict wrong. Same contaminated worker evidence as the hybrid's t02 r3. Not counted as a pass.
+- phased (answer: llamacpp/qwen3.5_9b-UD-Q4_K_XL) t02 r3: scorer said correct, verdict not passed (evidence contaminated). Same contaminated worker evidence as the hybrid's t02 r3 (answered again). The answer is right; the run is not counted as a pass.

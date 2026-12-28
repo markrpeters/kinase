@@ -64,6 +64,12 @@ if (op.some((r) => r.phased?.fixture_escapes !== 0 || r.phased?.steps_mismatched
 if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
 const fl = of("mock/flaky", "loop");
 if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
+// a loop run that called outside the fixture is not a pass, even with the right answer
+const peeked = fl.filter((r) => r.fixture_escapes > 0);
+if (peeked.length === 0) fails.push("flaky loop: no call outside the fixture was counted");
+if (peeked.some((r) => r.correct || !r.contaminated)) fails.push("flaky loop: a run that called outside the fixture still passed");
+if (!peeked.some((r) => r.scorer_correct)) fails.push("flaky loop: no run with a right answer was held back for calling outside the fixture");
+if (of("mock/oracle", "loop").some((r) => r.fixture_escapes !== 0)) fails.push("oracle loop: a call inside the fixture was counted as outside");
 const hy = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/hybrid/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
 if (!hy.length || !hy.every((r) => r.phased?.answer_model === "mock/oracle" && r.model === "mock/flaky")) fails.push("hybrid: answer model not recorded as mock/oracle with mock/flaky workers");
 if (!hy.every((r) => r.correct)) fails.push(`hybrid: ${hy.filter((r) => r.correct).length}/${hy.length} correct, want all (the oracle answers)`);

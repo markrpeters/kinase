@@ -29,10 +29,11 @@
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { argsMatch, fixtureEscapes as escapesIn, liftedCallArgs, pathResolver } from "./checks.mjs";
 import { scoreAnswer } from "./score.mjs";
 
 const BENCH = dirname(fileURLToPath(import.meta.url));
@@ -82,25 +83,38 @@ const only = opt("--tasks", "");
 const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
 // Models work in a copy of the fixture outside the repository. In the 2026-12-21 runs the
 // fixture sat inside the repo, and a worker that searched above it found bench/tasks.json
-// and results files with earlier answers. A copy in its own temp folder has nothing of
-// the benchmark around it; any call that still reaches outside it is counted (escapes).
+// and results files with earlier answers. A copy in its own temp folder has nothing of the
+// benchmark around it. pi's own system prompt also names its docs folder, which sits in
+// this repo's node_modules, so the models get a copy of the pi package's docs elsewhere
+// (PI_PACKAGE_DIR) and are never told where the repository is. A model can still type any
+// absolute path, so every call outside the fixture is counted: in phased mode such output
+// is never used (the path is not the prescribed one), and a loop run that made such a call
+// is not counted as a pass (contaminated).
 const FIXTURE_SRC = resolve(REPO, SPEC.fixture);
-const FIXTURE = join(mkdtempSync(join(tmpdir(), "kinase-bench-")), "fixture");
-cpSync(FIXTURE_SRC, FIXTURE, { recursive: true });
-process.on("exit", () => rmSync(dirname(FIXTURE), { recursive: true, force: true }));
-// Tool calls in a pi stream whose path points outside the fixture copy.
-function fixtureEscapes(stdout) {
-  let n = 0;
-  for (const line of stdout.split("\n")) {
-    let e;
-    try { e = JSON.parse(line); } catch { continue; }
-    if (e?.type !== "tool_execution_start" || typeof e.args?.path !== "string") continue;
-    const p = e.args.path.trim().replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
-    const rel = relative(FIXTURE, isAbsolute(p) ? p : resolve(FIXTURE, p));
-    if (rel.startsWith("..") || isAbsolute(rel)) n++;
-  }
-  return n;
+const TMP_ROOT = mkdtempSync(join(tmpdir(), "kinase-bench-"));
+const FIXTURE = join(TMP_ROOT, "fixture");
+const cleanup = () => rmSync(TMP_ROOT, { recursive: true, force: true });
+process.on("exit", cleanup);
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(sig, () => { cleanup(); process.exit(code); });
+cpSync(FIXTURE_SRC, FIXTURE, { recursive: true, verbatimSymlinks: true });
+// a symlink in the copy could point back into the repository
+const walk = (d) => readdirSync(d).forEach((n) => {
+  const f = join(d, n), st = lstatSync(f);
+  if (st.isSymbolicLink()) throw new Error(`fixture holds a symlink (${f}); remove it, it could lead outside the fixture`);
+  if (st.isDirectory()) walk(f);
+});
+walk(FIXTURE);
+const PI_PKG = resolve(REPO, "node_modules/@earendil-works/pi-coding-agent");
+let PI_DOCS_MOVED = false;
+if (!process.env.PI_PACKAGE_DIR && existsSync(join(PI_PKG, "package.json"))) {
+  const pkg = join(mkdtempSync(join(tmpdir(), "kinase-pi-")), "pi");
+  process.on("exit", () => rmSync(dirname(pkg), { recursive: true, force: true }));
+  cpSync(PI_PKG, pkg, { recursive: true, filter: (src) => !src.startsWith(join(PI_PKG, "node_modules")) });
+  process.env.PI_PACKAGE_DIR = pkg;
+  PI_DOCS_MOVED = true;
 }
+const resolvePath = await pathResolver(PI_PKG);
+const fixtureEscapes = (stdout) => escapesIn(stdout, FIXTURE, resolvePath);
 const PI = process.env.RUNNER_PI_BIN ?? resolve(REPO, "node_modules/.bin/pi");
 const TOOLS = ["read", "grep", "ls"];
 
@@ -206,42 +220,6 @@ function captureSpawner(spawns) {
     child.on("close", (c) => done(c ?? 0));
   });
 }
-// The arguments of the call whose result the runner lifted: the last successful
-// tool_execution_end with text, matched to its tool_execution_start. null if none.
-function liftedCallArgs(stdout) {
-  const starts = new Map();
-  let args = null;
-  for (const line of stdout.split("\n")) {
-    let e;
-    try { e = JSON.parse(line); } catch { continue; }
-    if (e?.type === "tool_execution_start") starts.set(e.toolCallId, e.args ?? {});
-    if (e?.type === "tool_execution_end" && e.isError !== true) {
-      const c = e.result?.content;
-      const text = typeof e.result === "string" ? e.result : Array.isArray(c) ? c.map((x) => x?.text ?? "").join("") : typeof c === "string" ? c : "";
-      if (text !== "") args = starts.get(e.toolCallId) ?? null;
-    }
-  }
-  return args;
-}
-// A path's leading "./" and trailing "/" don't change what it names; every other value,
-// grep patterns included, must be exactly the prescribed one.
-const normArg = (k, v) => (k === "path" && typeof v === "string" ? v.trim().replace(/^\.\/+/, "").replace(/(.)\/+$/, "$1") || "." : JSON.stringify(v));
-// Same values for every prescribed key. An extra key counts only if it is switched on
-// (false, 0, "" and null leave the output as it is; a limit or a context of 2 may not).
-// Leaving out literal:true is harmless when the pattern has no regex characters.
-const plainPattern = (p) => typeof p === "string" && !/[\\^$.*+?()[\]{}|]/.test(p);
-function argsMatch(actual, prescribed) {
-  if (!actual || typeof actual !== "object") return false;
-  for (const [k, v] of Object.entries(prescribed)) {
-    if (!(k in actual) || actual[k] === undefined || actual[k] === null) {
-      if (k === "literal" && v === true && plainPattern(prescribed.pattern)) continue;
-      return false;
-    }
-    if (normArg(k, actual[k]) !== normArg(k, v)) return false;
-  }
-  return Object.keys(actual).every((k) => k in prescribed || [false, 0, "", null, undefined].includes(actual[k]));
-}
-
 async function runPhased(model, task, storeDir) {
   // Fresh registration per run: runner-tool reads its env at registration time.
   process.env.SCOUT_MODEL = model;
@@ -291,13 +269,13 @@ async function runPhased(model, task, storeDir) {
     if (ANSWER_STEP === 1) return true;
     const sp = streamsFor(step);
     if (sp.length !== store.filter((x) => sameCall(x, step)).length) return false;
-    return argsMatch(liftedCallArgs(sp[k].stdout), step.args);
+    return argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath);
   };
   // Real output from a call that paired up with its stream but used other arguments.
   const mismatched = (step, rec, k) => {
     if (ANSWER_STEP === 1 || rec?.scout_note === undefined) return false;
     const sp = streamsFor(step);
-    return sp.length === store.filter((x) => sameCall(x, step)).length && !argsMatch(liftedCallArgs(sp[k].stdout), step.args);
+    return sp.length === store.filter((x) => sameCall(x, step)).length && !argsMatch(liftedCallArgs(sp[k].stdout), step.args, FIXTURE, resolvePath);
   };
   // A step's evidence: its newest record with real output from the prescribed call, else its
   // newest record (which then carries no output).
@@ -332,9 +310,9 @@ async function runPhased(model, task, storeDir) {
     recs.forEach((rec, k) => { if (mismatched(step, rec, k)) { mismatchedCalls++; if (k === 0) firstMismatched++; } });
   }
   // The runner routes "local" through SCOUT_MODEL unless SCOUT_MODEL_LOCAL overrides it.
-  const wrongModel = store.find((x) => x.provider && x.model && `${x.provider}/${x.model}` !== model);
-  if (wrongModel) throw Object.assign(new Error(`workers ran on ${wrongModel.provider}/${wrongModel.model}, not ${model} (is SCOUT_MODEL_LOCAL set?)`), { fatal: true });
   if (KEEP_STREAMS) spawns.forEach((sp, k) => saveStream(`worker-${k + 1}`, sp));
+  const wrongModel = store.find((x) => x.provider && x.model && `${x.provider}/${x.model}` !== model);
+  if (wrongModel) throw Object.assign(new Error(`workers ran on ${wrongModel.provider}/${wrongModel.model}, not ${model} (is SCOUT_MODEL_LOCAL set?); streams of this run, if kept, are in ${join(OUT, "streams")}`), { fatal: true });
   const collectWall = Date.now() - t0;
   // The store keeps scout_note only when the runner lifted real tool output from the stream.
   const realOutput = (rec) => {
@@ -422,7 +400,7 @@ if (ANSWER_PASS) {
   const src = reanswer ? join(dir, "runs.workers.jsonl") : join(dir, "runs.jsonl");
   if (!existsSync(src)) throw new Error(reanswer ? `${src} not found: re-answer needs a folder whose deferred answer pass already ran` : `${src} not found`);
   const outDir = reanswer ? OUT : dir;
-  if (reanswer && ["runs.jsonl", "runs.workers.jsonl"].some((f) => existsSync(join(outDir, f)))) throw new Error(`${outDir} already holds results; pick a new --out folder`);
+  if (reanswer && existsSync(outDir) && readdirSync(outDir).length > 0) throw new Error(`${outDir} is not empty; pick a new --out folder`);
   if (!reanswer && argv.includes("--answer-step")) throw new Error("--answer-step applies to a re-answer (--answer-pass <dir> --out <new>); in place the step the workers ran with is used");
   const recs = readFileSync(src, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const pending = recs.filter((r) => r.outcome === "answer_pending");
@@ -483,6 +461,7 @@ mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
   started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
   loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, defer_answer: DEFER_ANSWER, ...runSettings(),
+  fixture: "temp copy", pi_docs_outside_repo: PI_DOCS_MOVED,
 }, null, 2) + "\n");
 
 const total = MODELS.length * MODES.length * TASKS.length * REPS;
@@ -502,6 +481,8 @@ for (const model of MODELS) {
           r = { outcome: "harness_error", final: "", tool_calls: 0, wall_ms: 0, stderr_tail: String(e?.stack ?? e).slice(-500) };
         }
         const score = scoreAnswer(r.final, task);
+        // A loop run that reached outside the fixture may have read the answers: not a pass.
+        if (mode === "loop" && r.fixture_escapes > 0) Object.assign(score, { scorer_correct: score.correct, correct: false, contaminated: true });
         const rec = { model, mode, task: task.id, rep, steps: task.steps.length, ...score, ...r, ts: new Date().toISOString() };
         appendFileSync(runsFile, JSON.stringify(rec) + "\n");
         console.log(`[${n}/${total}] ${model} ${mode.padEnd(6)} ${task.id} r${rep}  ${r.outcome === "answer_pending" ? "pending" : score.correct ? "PASS" : "fail"}  outcome=${r.outcome} calls=${r.tool_calls} ${r.wall_ms}ms  ${JSON.stringify((score.answer ?? "").slice(0, 70))}`);

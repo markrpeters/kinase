@@ -72,7 +72,14 @@ for (const [task, rs] of group(runs, (r) => r.task)) {
 const adj = runs.filter((r) => r.adjudicated);
 if (adj.length) {
   out.push(`\n### Hand verdicts (${adj.length})\n`);
-  for (const r of adj) out.push(`- ${r.mode} ${r.task} r${r.rep}: scorer said ${r.scorer_correct ? "correct" : "wrong"}, verdict ${r.correct ? "correct" : "wrong"}. ${r.adjudicated}`);
+  for (const r of adj) out.push(`- ${r.mode} ${r.task} r${r.rep}: scorer said ${r.scorer_correct ? "correct" : "wrong"}, verdict ${r.contaminated ? "not passed (evidence contaminated)" : r.correct ? "correct" : "wrong"}. ${r.adjudicated}`);
+}
+
+// Loop runs that reached outside the fixture: not passed whatever the reply says.
+const tainted = runs.filter((r) => r.contaminated && !r.adjudicated);
+if (tainted.length) {
+  out.push(`\n### Runs not passed because a call reached outside the fixture (${tainted.length})\n`);
+  for (const r of tainted) out.push(`- ${r.mode} ${r.task} r${r.rep}: ${r.fixture_escapes} call(s) outside; the scorer said ${r.scorer_correct ? "correct" : "wrong"}`);
 }
 
 // A reply that repeats another task's reply almost word for word points to crossed answers

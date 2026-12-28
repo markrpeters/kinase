@@ -30,15 +30,23 @@ rounds of scorer fixes, both found by reading the replies. On 2026-12-21: a lead
 versions, hyphen vs space in team names, an answer written on the line below a bare
 `ANSWER:`, and, for t10, an answer that names `db` but calls the result a tie between
 `cache` and `queue` (t10 now forbids `tie`, `cache` and `queue` in the answer). On
-2026-12-28, after an independent review found nine wrong 1.2B replies scored right: the
+2026-12-28, after independent reviews found eleven wrong 1.2B replies scored right: the
 answer is the `ANSWER:` line's paragraph (plus the paragraph below a line that ends in a
 colon), so tool output echoed further down no longer counts; paths and file names are not
 read as answers; `6` no longer matches inside `15.6`; more wrong answers are forbidden for
-t04 and t07; t05 accepts `PostgreSQL`. Seven 1.2B replies carry a hand verdict of wrong,
-with its reason (`adjudications.json`, listed in each `summary.md`): five the rules miss
-(they hedge, contradict themselves or misattribute a fact), and two that the new
-path-stripping and paragraph rules let through where the old scorer had caught them. One
-hybrid run is also marked not passed because its evidence was contaminated (below). The fixes
+t04 and t07; t05 accepts `PostgreSQL`.
+
+Every passing reply in the 1.2B sets was then read against one rule, written at the top of
+`adjudications.json`: a reply passes only if it gives every asked fact correctly, states no
+wrong fact that answers an asked part (another owner, an extra dependent, a wrong pager
+handle), does not take its answer back or hedge it, and does not present made-up tool
+output as evidence. A wrong side remark nobody asked about (a miscounted log, a misnamed
+source) does not fail it. Twelve 1.2B replies fail that rule though the token rules pass
+them; each carries a hand verdict with its reason, listed in each `summary.md`. Two of
+them (t01 r1, t10 r4) the old scorer had caught and the new path-stripping and paragraph
+rules let through. Reviewers spot-read about 90 of the 9B and hybrid passes against the
+same faults and found none. One hybrid run is also marked not passed because its evidence
+was contaminated (below). The fixes
 apply to every mode alike and moved only the 1.2B rows; the rescored column is the one to
 quote.
 
@@ -47,7 +55,7 @@ quote.
 | qwen3.5 9B | loop | 50 | 46 | 49 | **98%** | 90–100% | 98% | 14.1 | 16.0 s |
 | qwen3.5 9B | phased | 50 | 43 | 46 | **92%** | 81–97% | 98% | 5.1 | 18.0 s |
 | lfm2 1.2B | loop | 50 | 0 | 0 | **0%** | 0–7% | 0% | 0.1 | 0.9 s |
-| lfm2 1.2B | phased | 50 | 16 | 10 | **20%** | 11–33% | 44% | 5.1 | 2.9 s |
+| lfm2 1.2B | phased | 50 | 16 | 7 | **14%** | 7–26% | 44% | 5.1 | 2.9 s |
 
 Phased subagent statuses from the collection store (255 calls per model):
 
@@ -88,9 +96,9 @@ self-test; no real model has been run with them yet.
   call and then invented facts (port 8080, version 1.2.3), and in 1 it declined. A saved raw stream of one such run
   (t01, at `fe55299`) shows one plain-text reply that ends normally, with no tool call
   attempted and nothing hidden in a reasoning field, so this is the model's behaviour, not
-  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 10 of
+  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 7 of
   50. That is the README's claim, measured for this model.
-- **But 20% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
+- **But 14% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
   prescribed calls came back `done`, and this run's answer step was told to drop every
   other result, so its misses mix missing evidence with wrong reasoning: sums and counts
   done wrong (8081 + 8085 given as 8024) and the wrong item picked. The re-run below
@@ -114,13 +122,13 @@ collection store, and a plain `no output` marker for the rest.
 
 | model | mode | answer step | n | correct | rate | 95% CI | lenient |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 10 | 20% | 11–33% | 44% |
-| lfm2 1.2B | phased | 2 | 50 | 14 | **28%** | 17–42% | 38% |
+| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 7 | 14% | 7–26% | 44% |
+| lfm2 1.2B | phased | 2 | 50 | 12 | **24%** | 14–37% | 38% |
 
 With the fix, 254 of 255 prescribed calls handed real tool output to the answer step, so
 most `abort` and `unknown` statuses were the model misreporting a call that returned
 output. Whether each call used the prescribed arguments was not checked in these runs, and
-the hybrid's worker results below show some did not. The score rose from 20% to 28%,
+the hybrid's worker results below show some did not. The score rose from 14% to 24%,
 inside both intervals. So the 1.2B model's main limit in phased mode is the answer step,
 reasoning over the five results (sums, counts, picking the right item; t01, t03, t05 and
 t06 stayed at 0 of 5), more than getting output from the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
@@ -137,14 +145,15 @@ unknown and tells the answer step never to read it as zero (`--answer-pass <dir>
 
 | workers | answer step | n | correct | rate | 95% CI | lenient | mean wall |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 14 | 28% | 17–42% | 38% | 2.1 s |
+| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 12 | 24% | 14–37% | 38% | 2.1 s |
 | lfm2 1.2B | qwen3.5 9B, step 2 | 50 | 41 | **82%** | 69–90% | 96% | 7.2 s |
 | lfm2 1.2B (same results) | qwen3.5 9B, step 3 | 50 | 44 | 88% | 76–94% | 96% | 7.7 s |
 | qwen3.5 9B | qwen3.5 9B, step 1 | 50 | 46 | 92% | 81–97% | 98% | 18.0 s |
 
 This supports the split: the 1.2B model makes the calls, a bigger model (or code) does the
-reasoning. Swapping only the answer step took the 1.2B pipeline from 28% to 82%, level
-with the all-9B phased run within the intervals, at about 40% of its wall time (7.2 s
+reasoning. Swapping only the answer step took the 1.2B pipeline from 24% to 82%. That is 10 points below
+the all-9B phased run (92%); with 50 runs each the two cannot be told apart, but they are
+not shown equal either. It took about 40% of the all-9B run's wall time (7.2 s
 against 18.0 s, not counting the model swaps between the two passes).
 
 The rows are not like for like, so read the gaps with care. The 1.2B-only row and the
@@ -187,7 +196,15 @@ The fixture sat inside the repository, and nothing kept a worker's call inside i
 hybrid, the worker for t02 r3's first step (`grep "port: 8090"` in `services`) searched
 the repository instead and returned matching lines from `bench/tasks.json` and from the
 1.2B run's results file, including earlier replies. That went into the 9B's answer
-prompt; the run is marked not passed.
+prompt; the run is marked not passed, though the 9B's answer was right and calls 2, 4
+and 5, exact fixture output, carried every fact. The lines it returned came from
+`bench/tasks.json`, from the 1.2B results file and its rescored copy (including a correct
+t02 reply), and from the hybrid's own results file as it was being written.
+
+Only the hybrid sets kept the worker outputs, so only they could be checked; there, it is
+the only call that left the fixture. The other sets kept no worker outputs, and no loop
+run kept its calls, so whether any of them read outside the fixture is not known. In the
+1.2B sets t02 passed 2 of 5 and 4 of 5 with nothing to check those runs against.
 
 The same thing most likely explains a reply in the first 1.2B phased run: t02 r3's reply
 is t07 r2's reply from five phased runs earlier, word for word apart from formatting. That
@@ -197,9 +214,12 @@ written. It was scored wrong, so no score is inflated. No streams were kept, so 
 inferred, not shown. Of the 350 replies here it is the only one that repeats another
 task's reply.
 
-The harness now runs every model in a copy of the fixture in its own temporary folder,
-counts any call whose path points outside it (`calls outside fixture` in the summary),
-and, from answer step 2 on, drops a worker's output from a call with other arguments.
+The harness now runs every model in a copy of the fixture in its own temporary folder, and
+gives pi a copy of its docs outside the repository, so pi's own system prompt no longer
+names a folder inside it. A model can still type any absolute path, so every call is
+checked with pi's own path rules: in phased mode a worker's output from any path but the
+prescribed one is never used, and a loop run that called outside the fixture is not
+counted as a pass (`calls outside fixture` and a list of such runs in the summary).
 `summarize.mjs` lists any reply over 90 characters that repeats another task's reply in
 the same results folder.
 
@@ -215,8 +235,8 @@ the same results folder.
 - Any run with `--retry-empty` on or with the argument check, and the coaching hints in
   issue #4.
 - How often workers in these runs called their tool with other arguments than prescribed,
-  beyond what the hybrid's saved outputs show (the check came later; the per-run stores
-  and streams were not kept).
+  or read outside the fixture, beyond what the hybrid's saved outputs show; and whether
+  any loop run read outside it (the checks came later; stores and streams were not kept).
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)

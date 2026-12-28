@@ -80,13 +80,16 @@ output as unknown, never empty or zero. `--answer-step 2` is the same without th
 wording (the 2026-12-21 re-run and hybrid); `--answer-step 1` reproduces the first
 2026-12-21 runs, where only `done` results were used. From answer step 2 on, a worker's
 output counts only if the call that produced it used the prescribed arguments, read from
-the worker's own stream; otherwise the step counts as having no output (and is retried),
-and the summary's `steps_mismatched` counts it. `--retry-empty N` (default 1; 0 and the
+the worker's own stream (paths compared by pi's own path rules, everything else exactly;
+an extra key passes only if it changes nothing, so even `limit: 0` fails); otherwise the
+step counts as having no output (and is retried), and the summary counts it as a step
+with wrong arguments. The checks live in `checks.mjs`, with unit tests in
+`test/run-bench-checks.mjs`. `--retry-empty N` (default 1; 0 and the
 only choice with `--answer-step 1`)
 re-runs a phased step whose call left no real tool output, up to N times, before the answer
 step sees the results, so code rather than the answer model handles a missing result;
 status counts stay those of the first attempt, and `--retry-empty 0` reproduces runs made
-before 2026-12-21's retry change. `--answer-pass <dir> --out <new>`
+before 2026-12-21's retry change. `--answer-pass <dir> --out <new>` (an empty or new folder)
 answers a two-pass run's saved worker results again (from `runs.workers.jsonl`) with the
 current answer step and answer model, without re-running the workers.
 `--answer-model provider/id` (phased only) runs the answer step on a different model from
@@ -100,8 +103,12 @@ model and run `node bench/run.mjs --answer-pass <out dir>`, which runs and score
 pending answer step and keeps the workers-only file as `runs.workers.jsonl` (written once,
 never overwritten). `runs.jsonl` holds one record per run, including the final reply, so
 every score can be re-checked by hand. Models work in a copy of `fixture/` in a fresh temporary folder, so nothing of the
-benchmark (tasks, answers, earlier results) sits around it; the summary counts any tool
-call whose path still points outside it. One `--out` folder holds one run: the harness
+benchmark (tasks, answers, earlier results) sits around it, and pi is pointed at a copy of
+its own docs (`PI_PACKAGE_DIR`), so its system prompt does not name a folder in this
+repository. A model can still type an absolute path, so the summary counts every call
+whose path resolves outside the fixture; a loop run with such a call is not counted as a
+pass, and a phased worker's output from such a call is never used. The temporary folders
+are removed on exit and on Ctrl+C. One `--out` folder holds one run: the harness
 refuses a folder that already has `runs.jsonl`. `meta.json` records the settings and the
 git commit (and whether the tree had other changes); an answer pass writes its own meta.
 

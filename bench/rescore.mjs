@@ -19,11 +19,14 @@ let changed = 0, adjudicated = 0;
 const out = runs.map((r) => {
   const s = scoreAnswer(r.final, tasks.get(r.task));
   const v = verdictFor(r);
+  // A run the harness marked contaminated (a loop call outside the fixture) stays not passed.
+  if (r.contaminated) Object.assign(s, { scorer_correct: s.correct, correct: false, contaminated: true });
   if (v) {
     adjudicated++;
     s.scorer_correct = s.correct;
     s.correct = v.correct;
     s.adjudicated = v.reason;
+    if (v.contaminated) s.contaminated = true;
   }
   if (s.correct !== r.correct) {
     changed++;

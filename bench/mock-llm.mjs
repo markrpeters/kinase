@@ -11,7 +11,7 @@
 //           counters are shown to catch failures: as a runner it sometimes echoes the
 //           call as text without calling (-> no_call), types ABORT, calls with other
 //           arguments than prescribed, or calls but drops the DONE line (-> unknown);
-//           in a long loop it
+//           in a long loop it sometimes lists the folder above the fixture first, or
 //           sometimes stops early with a wrong answer or keeps calling until the turn cap.
 //
 //   node bench/mock-llm.mjs [--port 11999] [--tasks bench/tasks.json] [--fail-rate 0.3]
@@ -98,8 +98,12 @@ function decide(body) {
     return { text: "ANSWER: still looking" };
   }
   if (flaky && r < FAIL && k >= 2) return { text: "ANSWER: worker" }; // gave up early, wrong
-  if (k < task.steps.length) {
-    const s = task.steps[k];
+  // flaky: sometimes looks in the folder above the fixture first, then does the plan and
+  // answers right; the harness must count the call and not pass the run
+  const peek = flaky && r < FAIL * 1.3 ? 1 : 0;
+  if (peek && k === 0) return { call: { name: "ls", args: JSON.stringify({ path: ".." }) } };
+  if (k - peek < task.steps.length) {
+    const s = task.steps[k - peek];
     return { call: { name: s.tool, args: JSON.stringify(s.args) } };
   }
   return { text: `I checked ${k} sources.\nANSWER: ${task.canonical}` };
