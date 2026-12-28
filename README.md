@@ -16,13 +16,26 @@ bounded workers.
 
 ## The idea
 
-Small local models (2–9B) fail at open-ended delegation: hand one a whole investigation and
-it loops or invents tool arguments. Hand it one *prescribed* call, "run this tool with
-exactly these arguments and report the result", and it succeeds almost every time. So
+The working hypothesis: small local models fail at open-ended delegation (hand one a whole
+investigation and it loops or invents tool arguments), but hand one a *prescribed* call,
+"run this tool with exactly these arguments and report the result", and it can do that.
+The first measurement below supports this at 1.2B and does not show the failure at 9B.
+The 1.2B model was weak at both the final answer and, less often, the calls themselves. So
 **code owns** dispatch, concurrency, result extraction and status; **the small model owns**
 one slot: make the call, report it, say `DONE` or `ABORT`. The orchestrator makes one call,
 gets per-job results back, and never has to take a small model's word for anything: status
 is read from the subprocess event stream, and a `DONE` with zero tool calls is `no_call`.
+
+First measurement ([bench/RESULTS.md](bench/RESULTS.md), 5- and 6-step read-only tasks, 50
+runs per mode): `lfm2` 1.2B answered 0% in one open loop and 12% as prescribed calls;
+`qwen3.5` 9B answered 98% in the loop and 92% phased, so it did not need the help. The
+effect is real at 1.2B and absent at 9B on tasks this short. At 1.2B the workers returned
+tool output for nearly every prescribed call, though some calls used other arguments; when
+the 1.2B also wrote the answer, that answer step failed most. With the 1.2B making the
+calls and the 9B writing the answer, the same tasks scored 82%, 10 points below the
+all-9B phased run, and most remaining misses came from the calls. These runs
+had no argument checks, coaching or retries on top of the phased split; those guards may
+raise the scores, which is untested.
 
 ## Architecture
 

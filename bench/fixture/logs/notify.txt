@@ -1,0 +1,4 @@
+2026-11-01T08:07:00Z INFO start port=8093
+2026-11-01T08:14:00Z WARN template missing, using default
+2026-11-01T08:21:00Z ERROR E300 backlog 900 msgs
+2026-11-01T08:28:00Z INFO healthcheck ok

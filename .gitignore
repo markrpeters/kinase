@@ -6,3 +6,4 @@ collected/
 *.private
 .DS_Store
 scan-results/
+bench/results/*/store/

@@ -1,0 +1,5 @@
+name: queue
+engine: rabbitmq
+version: "3.12"
+port: 5672
+owner: team-lyra

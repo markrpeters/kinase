@@ -1,0 +1,135 @@
+{
+  "about": "Hand verdicts, applied by bench/rescore.mjs after the scorer, listed in each summary.md. The rule for every reply: it passes only if (1) it states every fact the question asks for, correctly; (2) it states no wrong fact that answers an asked part (another owner, an extra dependent, a wrong pager handle); (3) it does not take its answer back or hedge it; and (4) it does not present made-up tool output or file contents as evidence. A wrong side remark about something not asked (a count nobody asked for, a misnamed source) does not fail it. Entries with contaminated: true are runs whose evidence came from outside the fixture; they are not counted as passes whatever the reply says. Each entry names one run by results folder, mode, task and rep. Add one only after reading the whole reply against the fixture.",
+  "verdicts": [
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t01",
+      "rep": 1,
+      "correct": false,
+      "reason": "Gives api two versions (6 and 2.4.1); 6 is not a version, so the version for api is not stated cleanly."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t07",
+      "rep": 2,
+      "correct": false,
+      "reason": "Lists worker as a second team and gives port 8090 as its pager handle; only team-lyra qualifies."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t07",
+      "rep": 4,
+      "correct": false,
+      "reason": "Says the queue service depends on 'queue and db teams' and gives 8090 as a pager handle; the team list is wrong."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 4,
+      "correct": false,
+      "reason": "Names db, then says it is not necessarily the main component; the reply takes its own answer back."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t06",
+      "rep": 5,
+      "correct": false,
+      "reason": "Says billing and api depend on each other; api does not depend on billing, so api is wrongly included."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 1,
+      "correct": false,
+      "reason": "After naming db, offers a second answer saying the cache was referenced 5 times on port 5432; the reply contradicts itself, as t10 r4 does."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t08",
+      "rep": 5,
+      "correct": false,
+      "reason": "Puts Chen Wu with the cache and team-orion, and calls team-vega (search's owner) unrelated; the lead is not given as search's team lead."
+    },
+    {
+      "set": "2026-12-21-hybrid",
+      "mode": "phased",
+      "task": "t02",
+      "rep": 3,
+      "correct": false,
+      "reason": "Evidence contaminated: the worker's grep for 'port: 8090' searched the repository instead of the fixture. Besides the real fixture line it returned lines from bench/tasks.json, the 1.2B results file and its rescored copy (including a 1.2B t02 reply naming all four expected facts), and the hybrid's own results file being written. The 9B's answer is right, and calls 2, 4 and 5 are exact fixture output carrying every fact, but the run is not counted as a pass.",
+      "contaminated": true
+    },
+    {
+      "set": "2026-12-21-hybrid-answer3",
+      "mode": "phased",
+      "task": "t02",
+      "rep": 3,
+      "correct": false,
+      "reason": "Same contaminated worker evidence as the hybrid's t02 r3 (answered again). The answer is right; the run is not counted as a pass.",
+      "contaminated": true
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 3,
+      "correct": false,
+      "reason": "Rule 2: says db appears in cache.yaml, i.e. that the cache depends on db; it does not (db's dependents are api, billing and worker)."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t02",
+      "rep": 5,
+      "correct": false,
+      "reason": "Rules 3 and 4: after the answer it writes a made-up 'call 6' (systemctl status worker) with invented output and says the answer should be verified."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t07",
+      "rep": 5,
+      "correct": false,
+      "reason": "Rule 4: quotes made-up contents of teams/team-lyra.md (Port: 8093, Logs: logs/notify.txt) as evidence, and gives the pager as the notify service's."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 5,
+      "correct": false,
+      "reason": "Rule 2: says queue.yaml lists db as a dependency; it does not, so its count of db's dependents is wrong."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t04",
+      "rep": 5,
+      "correct": false,
+      "reason": "Rule 1: never says which component the runbook blames for E300; queue appears only as infrastructure Bram Okafor owns."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 2,
+      "correct": false,
+      "reason": "Rules 2 and 4: below the answer it re-writes the calls with notes that the cache depends on db, and its call 2 output lists only api where the real output lists api, billing and worker."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t04",
+      "rep": 2,
+      "correct": false,
+      "reason": "Rule 1: never says E300 is the code that appears most often; it only says E300 appears in the worker log (as t04 r5 leaves an asked part unsaid)."
+    }
+  ]
+}

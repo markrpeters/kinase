@@ -1,0 +1,7 @@
+name: billing
+port: 8085
+owner: team-orion
+depends_on:
+  - db
+  - api
+log: logs/billing.txt
