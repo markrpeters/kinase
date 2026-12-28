@@ -28,7 +28,8 @@
 //        node bench/run.mjs --answer-pass <dir> --out <new> [--answer-step N]   (re-answer saved workers)
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scoreAnswer } from "./score.mjs";
@@ -64,9 +65,14 @@ const ANSWER_STEP = Number(opt("--answer-step", "3"));
 if (![1, 2, 3].includes(ANSWER_STEP)) throw new Error("--answer-step must be 1, 2 or 3");
 // Phased workers: re-run a prescribed step whose call produced no real tool output, up to
 // this many times, before the answer step sees the results. Code, not the answer model,
-// owns a missing result. 0 reproduces every run before 2026-12-21's retry change.
-const RETRY_EMPTY = Number(opt("--retry-empty", "1"));
+// owns a missing result. 0 reproduces every run before 2026-12-21's retry change, and is
+// the default (and only choice) with --answer-step 1, whose evidence is the first attempt.
+const RETRY_EMPTY = Number(opt("--retry-empty", ANSWER_STEP === 1 ? "0" : "1"));
 if (!Number.isInteger(RETRY_EMPTY) || RETRY_EMPTY < 0) throw new Error("--retry-empty must be a whole number >= 0");
+if (ANSWER_STEP === 1 && RETRY_EMPTY > 0) throw new Error("--answer-step 1 reads only the first attempt; retries would change the counts without changing the evidence. Use --retry-empty 0.");
+// A worker may call its tool with other arguments than the ones it was told to use. Its
+// output then answers a different question, so from answer step 2 on it counts as no output
+// (and is retried) unless the call's arguments match the prescribed ones.
 // Hybrid phased runs: the workers use the --models model, the answer step uses this one.
 // Unset = the same model does both, as in every run before 2026-12-21's hybrid.
 const ANSWER_MODEL = opt("--answer-model", "");
@@ -85,9 +91,10 @@ const { parseScoutStream, builtinProviderArgs } = await jiti.import(join(REPO, "
 const runnerExt = (await jiti.import(join(REPO, "src/runner-tool.ts"))).default;
 
 // ---------- helpers ----------
+let OUT_STREAMS = OUT; // an answer pass in place sets this to the folder it answers
 function saveStream(name, r) {
   if (!KEEP_STREAMS || !CURRENT) return;
-  const dir = join(OUT, "streams", CURRENT.model.replace(/[^\w.-]+/g, "_"));
+  const dir = join(OUT_STREAMS, "streams", CURRENT.model.replace(/[^\w.-]+/g, "_"));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${CURRENT.task}-r${CURRENT.rep}-${name}.ndjson`), r.stdout);
   if (r.stderr) writeFileSync(join(dir, `${CURRENT.task}-r${CURRENT.rep}-${name}.stderr`), r.stderr);
@@ -158,15 +165,62 @@ const SYNTH_SYSTEM_V3 =
   SPEC.answer_format;
 const synthSystemFor = (step) => (step === 1 ? SYNTH_SYSTEM_V1 : step === 2 ? SYNTH_SYSTEM_V2 : SYNTH_SYSTEM_V3);
 
+// The runner's spawner, with each worker's stream kept so the harness can see which call
+// produced the output it lifted. Same behaviour as runner-tool's default spawner.
+function captureSpawner(spawns) {
+  return (bin, args, opts) => new Promise((res) => {
+    const child = spawn(bin, args, { env: process.env, cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", killed = false;
+    const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, opts.timeoutMs);
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    const done = (code) => {
+      clearTimeout(timer);
+      spawns.push({ message: String(args[args.length - 1] ?? ""), stdout, stderr });
+      res({ stdout, stderr, code, killed });
+    };
+    child.on("error", (e) => { stderr += String(e); done(127); });
+    child.on("close", (c) => done(c ?? 0));
+  });
+}
+// The arguments of the call whose result the runner lifted: the last successful
+// tool_execution_end with text, matched to its tool_execution_start. null if none.
+function liftedCallArgs(stdout) {
+  const starts = new Map();
+  let args = null;
+  for (const line of stdout.split("\n")) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e?.type === "tool_execution_start") starts.set(e.toolCallId, e.args ?? {});
+    if (e?.type === "tool_execution_end" && e.isError !== true) {
+      const c = e.result?.content;
+      const text = typeof e.result === "string" ? e.result : Array.isArray(c) ? c.map((x) => x?.text ?? "").join("") : typeof c === "string" ? c : "";
+      if (text !== "") args = starts.get(e.toolCallId) ?? null;
+    }
+  }
+  return args;
+}
+const normArg = (v) => (typeof v === "string" ? v.trim().replace(/^\.\//, "").replace(/(.)\/+$/, "$1") : JSON.stringify(v));
+// Same keys, same values (a path's leading "./" and trailing "/" ignored). Extra keys such
+// as a read limit can change the output, so they count as a mismatch.
+function argsMatch(actual, prescribed) {
+  if (!actual || typeof actual !== "object") return false;
+  const ka = Object.keys(actual).filter((k) => actual[k] !== undefined && actual[k] !== null);
+  const kp = Object.keys(prescribed);
+  return ka.length === kp.length && kp.every((k) => k in actual && normArg(actual[k]) === normArg(prescribed[k]));
+}
+
 async function runPhased(model, task, storeDir) {
   // Fresh registration per run: runner-tool reads its env at registration time.
   process.env.SCOUT_MODEL = model;
   process.env.RUNNER_COLLECT_DIR = storeDir;
   process.env.RUNNER_MAX_FANOUT = String(Math.max(8, task.steps.length));
   process.env.RUNNER_PI_BIN = PI;
+  rmSync(storeDir, { recursive: true, force: true }); // a store from an earlier run must not mix in
   const entries = [];
   const { pi, tools } = makePiShim(entries);
-  runnerExt(pi);
+  const spawns = [];
+  runnerExt(pi, { spawnPi: captureSpawner(spawns) });
   const fanout = tools.find((t) => t.name === "fanout");
 
   const t0 = Date.now();
@@ -190,10 +244,30 @@ async function runPhased(model, task, storeDir) {
   const idx = join(storeDir, "index.jsonl");
   const readStore = () => (existsSync(idx) ? readFileSync(idx, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const sameCall = (x, step) => x.tool === step.tool && JSON.stringify(x.args) === JSON.stringify(step.args);
-  // A step's evidence: its newest record with real output, else its newest record.
+  // Each step's worker streams, in the order they finished. Steps within one fanout call are
+  // distinct and fanout calls run one after another, so a step's k-th stream and its k-th
+  // store record come from the same call.
+  const streamsFor = (step) => spawns.filter((sp) => {
+    const [first, argsLine] = sp.message.split("\n");
+    return first.includes(`\`${step.tool}\``) && argsLine === JSON.stringify(step.args);
+  });
+  // Real output from the prescribed call: the store lifted tool output (scout_note), and the
+  // lifted call's arguments are the ones the step prescribes. Answer step 1 ignores the
+  // argument check, as the runs made with it did.
+  const hasOutput = (step, rec, k) => {
+    if (!rec || rec.scout_note === undefined) return false;
+    if (ANSWER_STEP === 1) return true;
+    const sp = streamsFor(step);
+    if (sp.length !== store.filter((x) => sameCall(x, step)).length) return false;
+    return argsMatch(liftedCallArgs(sp[k].stdout), step.args);
+  };
+  const mismatched = (step, rec, k) => rec?.scout_note !== undefined && !hasOutput(step, rec, k);
+  // A step's evidence: its newest record with real output from the prescribed call, else its
+  // newest record (which then carries no output).
   const recFor = (step) => {
     const recs = store.filter((x) => sameCall(x, step));
-    return [...recs].reverse().find((x) => x.scout_note !== undefined) ?? recs[recs.length - 1];
+    for (let k = recs.length - 1; k >= 0; k--) if (hasOutput(step, recs[k], k)) return { ...recs[k], usable: true };
+    return recs.length ? { ...recs[recs.length - 1], usable: false } : undefined;
   };
   let store = readStore();
   const firstStore = store;
@@ -201,7 +275,7 @@ async function runPhased(model, task, storeDir) {
   // Retry, in code, every step whose call left no real tool output.
   const retried = new Set();
   for (let attempt = 1; attempt <= RETRY_EMPTY; attempt++) {
-    const empty = task.steps.filter((step) => recFor(step)?.scout_note === undefined);
+    const empty = task.steps.filter((step) => !recFor(step)?.usable);
     if (empty.length === 0) break;
     for (const step of empty) retried.add(JSON.stringify(step));
     process.chdir(FIXTURE);
@@ -212,11 +286,22 @@ async function runPhased(model, task, storeDir) {
     }
     store = readStore();
   }
-  const recovered = [...retried].filter((k) => recFor(JSON.parse(k))?.scout_note !== undefined).length;
+  const recovered = [...retried].filter((k) => recFor(JSON.parse(k))?.usable).length;
+  // Calls (first attempt and retries) that returned real output from other arguments.
+  let mismatchedCalls = 0, firstMismatched = 0;
+  const unaligned = task.steps.filter((st) => streamsFor(st).length !== store.filter((x) => sameCall(x, st)).length).length;
+  for (const step of task.steps) {
+    const recs = store.filter((x) => sameCall(x, step));
+    recs.forEach((rec, k) => { if (mismatched(step, rec, k)) { mismatchedCalls++; if (k === 0) firstMismatched++; } });
+  }
+  // The runner routes "local" through SCOUT_MODEL unless SCOUT_MODEL_LOCAL overrides it.
+  const wrongModel = store.find((x) => x.provider && x.model && `${x.provider}/${x.model}` !== model);
+  if (wrongModel) throw new Error(`workers ran on ${wrongModel.provider}/${wrongModel.model}, not ${model} (is SCOUT_MODEL_LOCAL set?)`);
+  if (KEEP_STREAMS) spawns.forEach((sp, k) => saveStream(`worker-${k + 1}`, sp));
   const collectWall = Date.now() - t0;
   // The store keeps scout_note only when the runner lifted real tool output from the stream.
   const realOutput = (rec) => {
-    if (!rec || rec.scout_note === undefined) return null;
+    if (!rec || !rec.usable) return null;
     if (rec.result !== undefined) return rec.result;
     return rec.result_ref ? readFileSync(join(storeDir, rec.result_ref), "utf8") : null;
   };
@@ -244,13 +329,19 @@ async function runPhased(model, task, storeDir) {
     steps_retried: retried.size,
     steps_recovered: recovered,
     retry_calls: store.length - firstStore.length,
+    // steps whose first call returned output from other arguments than prescribed, and all
+    // such calls; unaligned = streams and store records did not pair up (treated as no output)
+    steps_mismatched: ANSWER_STEP === 1 ? null : firstMismatched,
+    mismatched_calls: ANSWER_STEP === 1 ? null : mismatchedCalls,
+    unaligned: ANSWER_STEP === 1 ? null : unaligned,
     done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
     unknown: count("unknown"), error: count("error"), seam: count("seam"),
     answer_step: ANSWER_STEP,
     answer_model: answerModel,
     steps_with_output: ANSWER_STEP >= 2 ? usable : null,
   };
-  const workers = { tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0), model_calls: store.length + 1 };
+  // model_calls counts the answer call too (store.length + 1), as before; worker_calls doesn't.
+  const workers = { tool_calls: store.reduce((a, x) => a + (x.tool_calls ?? 0), 0), model_calls: store.length + 1, worker_calls: store.length };
   if (DEFER_ANSWER) {
     return { outcome: "answer_pending", final: "", ...workers, wall_ms: collectWall, phased: { ...phasedInfo, synth_wall_ms: null, pending: { system: synthSystem, prompt } } };
   }
@@ -269,6 +360,17 @@ async function runPhased(model, task, storeDir) {
   };
 }
 
+// The code that made a result: commit, and whether the working tree had other changes.
+function gitInfo() {
+  const git = (...a) => { try { return execFileSync("git", a, { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; } };
+  const status = git("status", "--porcelain", "--untracked-files=no");
+  return { commit: git("rev-parse", "HEAD"), dirty: status === null ? null : status !== "" };
+}
+const runSettings = () => ({
+  ...gitInfo(), pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(), node: process.version,
+  answer_step: ANSWER_STEP, answer_model: ANSWER_MODEL || null, retry_empty: RETRY_EMPTY,
+});
+
 // ---------- second pass: run every deferred answer step ----------
 // In place:     --answer-pass <dir>             answers the pending runs in <dir>/runs.jsonl.
 // Re-answer:    --answer-pass <dir> --out <new> answers <dir>/runs.workers.jsonl again into
@@ -277,13 +379,24 @@ async function runPhased(model, task, storeDir) {
 if (ANSWER_PASS) {
   const dir = resolve(ANSWER_PASS);
   const reanswer = argv.includes("--out") && OUT !== dir;
+  // In place, runs.jsonl is read; a re-answer reads the workers-only copy the first pass left.
   const src = reanswer ? join(dir, "runs.workers.jsonl") : join(dir, "runs.jsonl");
+  if (!existsSync(src)) throw new Error(reanswer ? `${src} not found: re-answer needs a folder whose deferred answer pass already ran` : `${src} not found`);
+  const outDir = reanswer ? OUT : dir;
+  if (reanswer && existsSync(join(outDir, "runs.jsonl"))) throw new Error(`${join(outDir, "runs.jsonl")} already exists; pick a new --out folder`);
+  if (!reanswer && argv.includes("--answer-step")) throw new Error("--answer-step applies to a re-answer (--answer-pass <dir> --out <new>); in place the step the workers ran with is used");
   const recs = readFileSync(src, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const pending = recs.filter((r) => r.outcome === "answer_pending");
-  if (pending.length === 0) throw new Error(`no pending answer steps in ${src}`);
-  const outDir = reanswer ? OUT : dir;
+  if (pending.length === 0) throw new Error(`no pending answer steps in ${src}${reanswer ? "" : " (already answered? to answer again, add --out <new folder>)"}`);
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, "runs.workers.jsonl"), recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  OUT_STREAMS = outDir; // streams of this pass go with its results
+  // The saved answer prompts: written once, never overwritten by a later pass.
+  const workersFile = join(outDir, "runs.workers.jsonl");
+  if (!existsSync(workersFile)) writeFileSync(workersFile, recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileSync(join(outDir, reanswer ? "meta.json" : "meta.answer-pass.json"), JSON.stringify({
+    started: new Date().toISOString(), answer_pass: reanswer ? "reanswer" : "in_place", source: reanswer ? dir : null, ...runSettings(),
+    answer_step: reanswer ? ANSWER_STEP : "as the workers ran", answer_model: ANSWER_MODEL || "as the workers ran", retry_empty: undefined,
+  }, null, 2) + "\n");
   const tasksById = new Map(SPEC.tasks.map((t) => [t.id, t]));
   let i = 0;
   for (const r of pending) {
@@ -323,12 +436,14 @@ if (ANSWER_PASS) {
 
 // ---------- main ----------
 if (DEFER_ANSWER && !MODES.every((m) => m === "phased")) throw new Error("--defer-answer needs --modes phased");
-mkdirSync(OUT, { recursive: true });
 const runsFile = join(OUT, "runs.jsonl");
+// One folder holds one run: appending to an earlier run would mix its records, stores and
+// meta with this one's.
+if (existsSync(runsFile)) throw new Error(`${runsFile} already exists; pick a new --out folder`);
+mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "meta.json"), JSON.stringify({
   started: new Date().toISOString(), models: MODELS, modes: MODES, reps: REPS, tasks: TASKS.map((t) => t.id),
-  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, answer_step: ANSWER_STEP, answer_model: ANSWER_MODEL || null, retry_empty: RETRY_EMPTY, pi: readFileSync(join(REPO, "PI_VERSION"), "utf8").trim(),
-  node: process.version,
+  loop_timeout_ms: LOOP_TIMEOUT, fanout_batch: FANOUT_BATCH, defer_answer: DEFER_ANSWER, ...runSettings(),
 }, null, 2) + "\n");
 
 const total = MODELS.length * MODES.length * TASKS.length * REPS;

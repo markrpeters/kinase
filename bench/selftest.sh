@@ -18,10 +18,15 @@ MOCK=$!
 for _ in $(seq 50); do grep -q listening "$TMP/mock.log" && break; sleep 0.1; done
 grep -q listening "$TMP/mock.log" || { echo "mock-llm did not start:"; cat "$TMP/mock.log"; exit 1; }
 export PI_CODING_AGENT_DIR="$TMP" PI_OFFLINE=1
+# each run starts from the mock's first draws, so results do not depend on run order
+reset() { node -e 'fetch(process.argv[1], { method: "POST" }).then((r) => process.exit(r.ok ? 0 : 1))' "http://127.0.0.1:$PORT/reset"; }
+reset
 node bench/run.mjs --models mock/oracle,mock/flaky --reps "${REPS:-1}" --out "$TMP/out" > "$TMP/run.log"
 node bench/summarize.mjs "$TMP/out"
+reset
 # hybrid: flaky workers, oracle answer step (phased only)
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --retry-empty 0 --out "$TMP/hybrid" > "$TMP/hybrid.log"
+reset
 # the same hybrid in two passes (workers first, then every answer step), for one-model servers
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --answer-step 2 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
 node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
@@ -45,7 +50,11 @@ const kept = fp.reduce((a, r) => a + (r.phased?.steps_with_output ?? 0), 0);
 // retries (default 1) re-run steps with no output; recovered steps add to the kept evidence
 const recovered = sum("steps_recovered");
 if (sum("steps_retried") === 0 || recovered === 0) fails.push("flaky phased: no empty step was retried and recovered");
-if (kept !== sum("done") + sum("unknown") + recovered) fails.push(`flaky phased: answer step kept ${kept} outputs, want done + unknown + recovered = ${sum("done") + sum("unknown") + recovered}`);
+// a call made with other arguments than prescribed gives no output (and is retried)
+if (sum("steps_mismatched") === 0) fails.push("flaky phased: no call with wrong arguments was caught");
+const want = sum("done") + sum("unknown") - sum("steps_mismatched") + recovered;
+if (kept !== want) fails.push(`flaky phased: answer step kept ${kept} outputs, want done + unknown - mismatched + recovered = ${want}`);
+if (sum("unaligned") !== 0) fails.push("flaky phased: worker streams and store records did not pair up");
 const op = of("mock/oracle", "phased");
 if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
 const fl = of("mock/flaky", "loop");
@@ -56,6 +65,27 @@ if (!hy.every((r) => r.correct)) fails.push(`hybrid: ${hy.filter((r) => r.correc
 if (hy.reduce((a, r) => a + (r.phased?.no_call ?? 0) + (r.phased?.abort ?? 0), 0) === 0) fails.push("hybrid: workers were not the flaky model");
 if (hy.some((r) => r.phased?.steps_retried !== 0 || r.phased?.retry_calls !== 0)) fails.push("hybrid with --retry-empty 0: a step was retried");
 const tp = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/twopass/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+// every output block in a saved answer prompt must be that step's own call: a read step's
+// block equals the file it names (the flaky mock reads README.md instead, now and then)
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const fixture = path.resolve("bench/fixture");
+  const tasks = new Map(JSON.parse(fs.readFileSync("bench/tasks.json", "utf8")).tasks.map((t) => [t.id, t]));
+  const workers = fs.readFileSync(process.argv[2].replace("/out/runs.jsonl", "/twopass/runs.workers.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
+  let checked = 0, wrong = 0;
+  for (const r of workers) {
+    const blocks = r.phased.pending.prompt.split(/\n(?=### call \d+: )/);
+    tasks.get(r.task).steps.forEach((st, i) => {
+      const b = blocks.find((x) => x.startsWith(`### call ${i + 1}: `));
+      if (st.tool !== "read" || !b || !b.includes("[output]\n")) return;
+      const out = b.slice(b.indexOf("[output]\n") + 9).replace(/\n\nAnswer the question\.$/, "");
+      checked++;
+      if (out.trim() !== fs.readFileSync(path.join(fixture, st.args.path), "utf8").trim()) wrong++;
+    });
+  }
+  if (checked === 0) fails.push("evidence check: no read output found in the saved answer prompts");
+  if (wrong) fails.push(`evidence check: ${wrong} of ${checked} read steps carry output that is not their file`);
+}
 if (tp.length !== 10 || tp.some((r) => r.outcome !== "ok" || r.phased?.pending || r.phased?.answer_pass !== "deferred")) fails.push("two-pass: not every answer step ran in the second pass");
 if (!tp.every((r) => r.correct && r.phased?.answer_model === "mock/oracle")) fails.push(`two-pass: ${tp.filter((r) => r.correct).length}/${tp.length} correct with the oracle answering, want all`);
 const ra = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.jsonl", "/reanswer/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse);

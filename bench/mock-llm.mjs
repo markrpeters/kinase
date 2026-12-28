@@ -9,8 +9,9 @@
 //   oracle  always does the right thing: makes the prescribed call, answers correctly.
 //   flaky   fails on purpose, seeded and repeatable, so the scorer and the status
 //           counters are shown to catch failures: as a runner it sometimes echoes the
-//           call as text without calling (-> no_call), types ABORT, or calls but drops
-//           the DONE line (-> unknown); in a long loop it
+//           call as text without calling (-> no_call), types ABORT, calls with other
+//           arguments than prescribed, or calls but drops the DONE line (-> unknown);
+//           in a long loop it
 //           sometimes stops early with a wrong answer or keeps calling until the turn cap.
 //
 //   node bench/mock-llm.mjs [--port 11999] [--tasks bench/tasks.json] [--fail-rate 0.3]
@@ -42,6 +43,7 @@ const textOf = (m) =>
       ? m.content.map((c) => (typeof c === "string" ? c : c?.text ?? "")).join("")
       : "";
 
+// Seen-before counters, cleared by POST /reset so each self-test run starts from the same draws.
 const seen = new Map();
 const loopDraw = new Map();
 
@@ -63,6 +65,9 @@ function decide(body) {
       const r = rand(`runner|${model}|${tool}|${argsJson}|${nth(`r|${model}|${tool}|${argsJson}`)}`);
       if (flaky && r < FAIL / 2) return { text: `{"tool":"${tool}","args":${argsJson}}\nThe call returned the expected data.\nDONE` };
       if (flaky && r < FAIL) return { text: "I cannot run this tool with these arguments.\nABORT arguments look wrong" };
+      // flaky: sometimes calls with other arguments than it was told (reads the README
+      // instead), then reports that output with DONE, so the harness must check the call
+      if (flaky && r < FAIL * 1.5) return { call: { name: tool, args: JSON.stringify({ ...JSON.parse(argsJson), path: tool === "read" ? "README.md" : "docs" }) } };
       return { call: { name: tool, args: argsJson } };
     }
     // flaky: sometimes reports the real result but forgets the DONE line (-> unknown)
@@ -128,6 +133,13 @@ function respond(res, body, d) {
 }
 
 const server = createServer((req, res) => {
+  if (req.method === "POST" && req.url?.endsWith("/reset")) {
+    seen.clear();
+    loopDraw.clear();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+    return;
+  }
   if (req.method === "GET" && req.url?.endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "oracle", object: "model" }, { id: "flaky", object: "model" }] }));
