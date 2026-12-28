@@ -1,15 +1,77 @@
 {
-  "about": "Hand verdicts for replies the automatic scorer gets wrong. Each entry names one run by results folder, mode, task and rep, the verdict, and why. bench/rescore.mjs applies them after scoring and marks the record adjudicated; summarize.mjs counts them. Add an entry only after reading the whole reply against the fixture.",
+  "about": "Hand verdicts for replies the automatic scorer gets wrong, and for runs whose evidence was contaminated. Each entry names one run by results folder, mode, task and rep, the verdict, and why. bench/rescore.mjs applies them after scoring and marks the record adjudicated; summarize.mjs lists them. Add an entry only after reading the whole reply against the fixture.",
   "verdicts": [
-    { "set": "2026-12-21-lfm2-1.2b", "mode": "phased", "task": "t01", "rep": 1, "correct": false,
-      "reason": "Gives api two versions (6 and 2.4.1); 6 is not a version, so the version for api is not stated cleanly." },
-    { "set": "2026-12-21-lfm2-1.2b", "mode": "phased", "task": "t07", "rep": 2, "correct": false,
-      "reason": "Lists worker as a second team and gives port 8090 as its pager handle; only team-lyra qualifies." },
-    { "set": "2026-12-21-lfm2-1.2b", "mode": "phased", "task": "t07", "rep": 4, "correct": false,
-      "reason": "Says the queue service depends on 'queue and db teams' and gives 8090 as a pager handle; the team list is wrong." },
-    { "set": "2026-12-21-lfm2-1.2b", "mode": "phased", "task": "t10", "rep": 4, "correct": false,
-      "reason": "Names db, then says it is not necessarily the main component; the reply takes its own answer back." },
-    { "set": "2026-12-21-lfm2-1.2b-answer2", "mode": "phased", "task": "t06", "rep": 5, "correct": false,
-      "reason": "Says billing and api depend on each other; api does not depend on billing, so api is wrongly included." }
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t01",
+      "rep": 1,
+      "correct": false,
+      "reason": "Gives api two versions (6 and 2.4.1); 6 is not a version, so the version for api is not stated cleanly."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t07",
+      "rep": 2,
+      "correct": false,
+      "reason": "Lists worker as a second team and gives port 8090 as its pager handle; only team-lyra qualifies."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t07",
+      "rep": 4,
+      "correct": false,
+      "reason": "Says the queue service depends on 'queue and db teams' and gives 8090 as a pager handle; the team list is wrong."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 4,
+      "correct": false,
+      "reason": "Names db, then says it is not necessarily the main component; the reply takes its own answer back."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t06",
+      "rep": 5,
+      "correct": false,
+      "reason": "Says billing and api depend on each other; api does not depend on billing, so api is wrongly included."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b",
+      "mode": "phased",
+      "task": "t10",
+      "rep": 1,
+      "correct": false,
+      "reason": "After naming db, offers a second answer saying the cache was referenced 5 times on port 5432; the reply contradicts itself, as t10 r4 does."
+    },
+    {
+      "set": "2026-12-21-lfm2-1.2b-answer2",
+      "mode": "phased",
+      "task": "t08",
+      "rep": 5,
+      "correct": false,
+      "reason": "Puts Chen Wu with the cache and team-orion, and calls team-vega (search's owner) unrelated; the lead is not given as search's team lead."
+    },
+    {
+      "set": "2026-12-21-hybrid",
+      "mode": "phased",
+      "task": "t02",
+      "rep": 3,
+      "correct": false,
+      "reason": "Evidence contaminated: the worker's grep searched outside the fixture and returned bench/tasks.json and earlier results with a t02 answer. Not counted as a pass, though the other steps likely carried the answer."
+    },
+    {
+      "set": "2026-12-21-hybrid-answer3",
+      "mode": "phased",
+      "task": "t02",
+      "rep": 3,
+      "correct": false,
+      "reason": "Same contaminated worker evidence as the hybrid's t02 r3. Not counted as a pass."
+    }
   ]
 }

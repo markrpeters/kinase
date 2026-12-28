@@ -65,9 +65,10 @@ function decide(body) {
       const r = rand(`runner|${model}|${tool}|${argsJson}|${nth(`r|${model}|${tool}|${argsJson}`)}`);
       if (flaky && r < FAIL / 2) return { text: `{"tool":"${tool}","args":${argsJson}}\nThe call returned the expected data.\nDONE` };
       if (flaky && r < FAIL) return { text: "I cannot run this tool with these arguments.\nABORT arguments look wrong" };
-      // flaky: sometimes calls with other arguments than it was told (reads the README
-      // instead), then reports that output with DONE, so the harness must check the call
-      if (flaky && r < FAIL * 1.5) return { call: { name: tool, args: JSON.stringify({ ...JSON.parse(argsJson), path: tool === "read" ? "README.md" : "docs" }) } };
+      // flaky: sometimes calls with other arguments than it was told (reads the README, or
+      // searches the folder above the fixture), then reports that output with DONE, so the
+      // harness must check the call
+      if (flaky && r < FAIL * 1.5) return { call: { name: tool, args: JSON.stringify({ ...JSON.parse(argsJson), path: tool === "read" ? "README.md" : ".." }) } };
       return { call: { name: tool, args: argsJson } };
     }
     // flaky: sometimes reports the real result but forgets the DONE line (-> unknown)

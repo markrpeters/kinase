@@ -29,8 +29,9 @@
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scoreAnswer } from "./score.mjs";
 
@@ -79,7 +80,27 @@ const ANSWER_MODEL = opt("--answer-model", "");
 const SPEC = JSON.parse(readFileSync(join(BENCH, "tasks.json"), "utf8"));
 const only = opt("--tasks", "");
 const TASKS = only ? SPEC.tasks.filter((t) => only.split(",").includes(t.id)) : SPEC.tasks;
-const FIXTURE = resolve(REPO, SPEC.fixture);
+// Models work in a copy of the fixture outside the repository. In the 2026-12-21 runs the
+// fixture sat inside the repo, and a worker that searched above it found bench/tasks.json
+// and results files with earlier answers. A copy in its own temp folder has nothing of
+// the benchmark around it; any call that still reaches outside it is counted (escapes).
+const FIXTURE_SRC = resolve(REPO, SPEC.fixture);
+const FIXTURE = join(mkdtempSync(join(tmpdir(), "kinase-bench-")), "fixture");
+cpSync(FIXTURE_SRC, FIXTURE, { recursive: true });
+process.on("exit", () => rmSync(dirname(FIXTURE), { recursive: true, force: true }));
+// Tool calls in a pi stream whose path points outside the fixture copy.
+function fixtureEscapes(stdout) {
+  let n = 0;
+  for (const line of stdout.split("\n")) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e?.type !== "tool_execution_start" || typeof e.args?.path !== "string") continue;
+    const p = e.args.path.trim().replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+    const rel = relative(FIXTURE, isAbsolute(p) ? p : resolve(FIXTURE, p));
+    if (rel.startsWith("..") || isAbsolute(rel)) n++;
+  }
+  return n;
+}
 const PI = process.env.RUNNER_PI_BIN ?? resolve(REPO, "node_modules/.bin/pi");
 const TOOLS = ["read", "grep", "ls"];
 
@@ -129,7 +150,7 @@ async function runLoop(model, task) {
   saveStream("loop", r);
   const p = parseScoutStream(r.stdout);
   const outcome = r.killed ? "timeout" : r.code === 127 ? "pi_missing" : p.errored && p.answer === "" ? "provider_error" : p.answer === "" ? "no_output" : "ok";
-  return { outcome, final: p.answer, tool_calls: p.toolCalls, tool_errors: p.toolErrors, wall_ms: r.wall_ms, model_calls: null, stderr_tail: outcome === "ok" ? undefined : r.stderr.slice(-300) };
+  return { outcome, final: p.answer, tool_calls: p.toolCalls, tool_errors: p.toolErrors, fixture_escapes: fixtureEscapes(r.stdout), wall_ms: r.wall_ms, model_calls: null, stderr_tail: outcome === "ok" ? undefined : r.stderr.slice(-300) };
 }
 
 function makePiShim(entries) {
@@ -170,11 +191,13 @@ const synthSystemFor = (step) => (step === 1 ? SYNTH_SYSTEM_V1 : step === 2 ? SY
 function captureSpawner(spawns) {
   return (bin, args, opts) => new Promise((res) => {
     const child = spawn(bin, args, { env: process.env, cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "", killed = false;
+    let stdout = "", stderr = "", killed = false, settled = false;
     const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, opts.timeoutMs);
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     const done = (code) => {
+      if (settled) return; // a failed spawn emits both error and close
+      settled = true;
       clearTimeout(timer);
       spawns.push({ message: String(args[args.length - 1] ?? ""), stdout, stderr });
       res({ stdout, stderr, code, killed });
@@ -200,14 +223,23 @@ function liftedCallArgs(stdout) {
   }
   return args;
 }
-const normArg = (v) => (typeof v === "string" ? v.trim().replace(/^\.\//, "").replace(/(.)\/+$/, "$1") : JSON.stringify(v));
-// Same keys, same values (a path's leading "./" and trailing "/" ignored). Extra keys such
-// as a read limit can change the output, so they count as a mismatch.
+// A path's leading "./" and trailing "/" don't change what it names; every other value,
+// grep patterns included, must be exactly the prescribed one.
+const normArg = (k, v) => (k === "path" && typeof v === "string" ? v.trim().replace(/^\.\/+/, "").replace(/(.)\/+$/, "$1") || "." : JSON.stringify(v));
+// Same values for every prescribed key. An extra key counts only if it is switched on
+// (false, 0, "" and null leave the output as it is; a limit or a context of 2 may not).
+// Leaving out literal:true is harmless when the pattern has no regex characters.
+const plainPattern = (p) => typeof p === "string" && !/[\\^$.*+?()[\]{}|]/.test(p);
 function argsMatch(actual, prescribed) {
   if (!actual || typeof actual !== "object") return false;
-  const ka = Object.keys(actual).filter((k) => actual[k] !== undefined && actual[k] !== null);
-  const kp = Object.keys(prescribed);
-  return ka.length === kp.length && kp.every((k) => k in actual && normArg(actual[k]) === normArg(prescribed[k]));
+  for (const [k, v] of Object.entries(prescribed)) {
+    if (!(k in actual) || actual[k] === undefined || actual[k] === null) {
+      if (k === "literal" && v === true && plainPattern(prescribed.pattern)) continue;
+      return false;
+    }
+    if (normArg(k, actual[k]) !== normArg(k, v)) return false;
+  }
+  return Object.keys(actual).every((k) => k in prescribed || [false, 0, "", null, undefined].includes(actual[k]));
 }
 
 async function runPhased(model, task, storeDir) {
@@ -261,7 +293,12 @@ async function runPhased(model, task, storeDir) {
     if (sp.length !== store.filter((x) => sameCall(x, step)).length) return false;
     return argsMatch(liftedCallArgs(sp[k].stdout), step.args);
   };
-  const mismatched = (step, rec, k) => rec?.scout_note !== undefined && !hasOutput(step, rec, k);
+  // Real output from a call that paired up with its stream but used other arguments.
+  const mismatched = (step, rec, k) => {
+    if (ANSWER_STEP === 1 || rec?.scout_note === undefined) return false;
+    const sp = streamsFor(step);
+    return sp.length === store.filter((x) => sameCall(x, step)).length && !argsMatch(liftedCallArgs(sp[k].stdout), step.args);
+  };
   // A step's evidence: its newest record with real output from the prescribed call, else its
   // newest record (which then carries no output).
   const recFor = (step) => {
@@ -296,7 +333,7 @@ async function runPhased(model, task, storeDir) {
   }
   // The runner routes "local" through SCOUT_MODEL unless SCOUT_MODEL_LOCAL overrides it.
   const wrongModel = store.find((x) => x.provider && x.model && `${x.provider}/${x.model}` !== model);
-  if (wrongModel) throw new Error(`workers ran on ${wrongModel.provider}/${wrongModel.model}, not ${model} (is SCOUT_MODEL_LOCAL set?)`);
+  if (wrongModel) throw Object.assign(new Error(`workers ran on ${wrongModel.provider}/${wrongModel.model}, not ${model} (is SCOUT_MODEL_LOCAL set?)`), { fatal: true });
   if (KEEP_STREAMS) spawns.forEach((sp, k) => saveStream(`worker-${k + 1}`, sp));
   const collectWall = Date.now() - t0;
   // The store keeps scout_note only when the runner lifted real tool output from the stream.
@@ -334,6 +371,8 @@ async function runPhased(model, task, storeDir) {
     steps_mismatched: ANSWER_STEP === 1 ? null : firstMismatched,
     mismatched_calls: ANSWER_STEP === 1 ? null : mismatchedCalls,
     unaligned: ANSWER_STEP === 1 ? null : unaligned,
+    // worker calls whose path pointed outside the fixture copy
+    fixture_escapes: spawns.reduce((a, sp) => a + fixtureEscapes(sp.stdout), 0),
     done: count("done"), no_call: count("no_call"), abort: count("abort"), tool_error: count("tool_error"),
     unknown: count("unknown"), error: count("error"), seam: count("seam"),
     answer_step: ANSWER_STEP,
@@ -383,7 +422,7 @@ if (ANSWER_PASS) {
   const src = reanswer ? join(dir, "runs.workers.jsonl") : join(dir, "runs.jsonl");
   if (!existsSync(src)) throw new Error(reanswer ? `${src} not found: re-answer needs a folder whose deferred answer pass already ran` : `${src} not found`);
   const outDir = reanswer ? OUT : dir;
-  if (reanswer && existsSync(join(outDir, "runs.jsonl"))) throw new Error(`${join(outDir, "runs.jsonl")} already exists; pick a new --out folder`);
+  if (reanswer && ["runs.jsonl", "runs.workers.jsonl"].some((f) => existsSync(join(outDir, f)))) throw new Error(`${outDir} already holds results; pick a new --out folder`);
   if (!reanswer && argv.includes("--answer-step")) throw new Error("--answer-step applies to a re-answer (--answer-pass <dir> --out <new>); in place the step the workers ran with is used");
   const recs = readFileSync(src, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const pending = recs.filter((r) => r.outcome === "answer_pending");
@@ -459,6 +498,7 @@ for (const model of MODELS) {
         try {
           r = mode === "loop" ? await runLoop(model, task) : await runPhased(model, task, storeDir);
         } catch (e) {
+          if (e?.fatal) throw e; // a setup fault that would spoil every run: stop here
           r = { outcome: "harness_error", final: "", tool_calls: 0, wall_ms: 0, stderr_tail: String(e?.stack ?? e).slice(-500) };
         }
         const score = scoreAnswer(r.final, task);

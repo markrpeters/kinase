@@ -35,25 +35,25 @@ for (const [key, rs] of group(runs, (r) => `${r.model}\t${r.mode}`)) {
 const phased = runs.filter((r) => r.mode.startsWith("phased") && r.phased);
 if (phased.length) {
   out.push("\n### Phased mode: subagent statuses from the collection store\n");
-  out.push("| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |");
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered | steps with wrong arguments | calls outside fixture |");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const [key, rs] of group(phased, (r) => `${r.model}\t${r.mode}`)) {
     const [model, mode] = key.split("\t");
     const s = (k) => rs.reduce((a, r) => a + (r.phased[k] ?? 0), 0);
     const calls = s("store_records");
     const clean = rs.filter((r) => r.phased.done === r.steps);
-    out.push(`| ${model} | ${mode} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} | ${s("steps_retried")} / ${s("steps_recovered")} |`);
+    out.push(`| ${model} | ${mode} | ${calls} | ${pct(s("done"), calls)} | ${pct(s("no_call"), calls)} | ${pct(s("abort"), calls)} | ${pct(s("tool_error"), calls)} | ${pct(s("unknown"), calls)} | ${pct(s("error") + s("seam"), calls)} | ${clean.length}/${rs.length} | ${clean.filter((r) => r.correct).length}/${clean.length} | ${s("steps_retried")} / ${s("steps_recovered")} | ${rs.some((r) => r.phased.steps_mismatched != null) ? s("steps_mismatched") : "not checked"} | ${rs.some((r) => r.phased.fixture_escapes != null) ? s("fixture_escapes") : "not checked"} |`);
   }
 }
 
 const loop = runs.filter((r) => r.mode === "loop");
 if (loop.length) {
   out.push("\n### Loop mode: how runs ended\n");
-  out.push("| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error |");
-  out.push("|---|---|---|---|---|---|---|");
+  out.push("| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture |");
+  out.push("|---|---|---|---|---|---|---|---|");
   for (const [model, rs] of group(loop, (r) => r.model)) {
     const ok = rs.filter((r) => r.outcome === "ok");
-    out.push(`| ${model} | ${rs.length} | ${ok.filter((r) => r.correct).length} | ${ok.filter((r) => r.has_answer_line && !r.correct).length} | ${ok.filter((r) => !r.has_answer_line).length} | ${ok.filter((r) => (r.tool_calls ?? 0) === 0).length} | ${rs.length - ok.length} |`);
+    out.push(`| ${model} | ${rs.length} | ${ok.filter((r) => r.correct).length} | ${ok.filter((r) => r.has_answer_line && !r.correct).length} | ${ok.filter((r) => !r.has_answer_line).length} | ${ok.filter((r) => (r.tool_calls ?? 0) === 0).length} | ${rs.length - ok.length} | ${rs.some((r) => r.fixture_escapes != null) ? rs.reduce((a, r) => a + (r.fixture_escapes ?? 0), 0) : "not checked"} |`);
   }
 }
 
@@ -76,7 +76,9 @@ if (adj.length) {
 }
 
 // A reply that repeats another task's reply almost word for word points to crossed answers
-// (a harness or server fault), so flag any pair.
+// (in 2026-12-21's first 1.2B run, a worker that searched outside the fixture read an
+// earlier reply from the results file), so flag any pair within this folder. Replies under
+// 90 characters are skipped.
 const norm = (t) => String(t ?? "").replace(/[`*_"]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 const crossed = [];
 for (let i = 0; i < runs.length; i++) {

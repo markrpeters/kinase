@@ -2,13 +2,13 @@
 
 | model | mode | n | correct | success | 95% CI | lenient | answer line | mean tool calls | mean wall | timeouts / errors | answer pending |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 15 | **30%** | 19–44% | 38% | 98% | 5.1 | 2.1 s | 0 | 0 |
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 50 | 14 | **28%** | 17–42% | 38% | 98% | 5.1 | 2.1 s | 0 | 0 |
 
 ### Phased mode: subagent statuses from the collection store
 
-| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 255 | 38% | 0% | 19% | 0% | 43% | 0% | 0/50 | 0/0 | 0 / 0 |
+| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered | steps with wrong arguments | calls outside fixture |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/lfm2-1.2b-tool_q8_0 | phased | 255 | 38% | 0% | 19% | 0% | 43% | 0% | 0/50 | 0/0 | 0 / 0 | not checked | not checked |
 
 ### Per task (correct / n)
 
@@ -21,10 +21,11 @@
 | t05 | 5 | 0/5 |
 | t06 | 6 | 0/5 |
 | t07 | 5 | 2/5 |
-| t08 | 5 | 3/5 |
+| t08 | 5 | 2/5 |
 | t09 | 5 | 1/5 |
 | t10 | 5 | 2/5 |
 
-### Hand verdicts (1)
+### Hand verdicts (2)
 
 - phased t06 r5: scorer said correct, verdict wrong. Says billing and api depend on each other; api does not depend on billing, so api is wrongly included.
+- phased t08 r5: scorer said correct, verdict wrong. Puts Chen Wu with the cache and team-orion, and calls team-vega (search's owner) unrelated; the lead is not given as search's team lead.

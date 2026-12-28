@@ -8,7 +8,10 @@ router mode, one model loaded at a time. 10 tasks × 5 reps × 2 modes = 100 run
 `llama3.1:8b`; those were not on the server and were not run.
 
 **Which harness made each result.** Each run used the branch as it stood when it was made.
-None of these runs retried empty steps or checked a worker's arguments; both came later.
+These runs predate recording the commit in `meta.json`, so the table is worked out from
+each run's timestamps and the branch history. None of them retried empty steps or checked
+a worker's arguments, and in all of them the fixture sat inside the repository (see "A
+worker that searched outside the fixture" below); all three came later.
 
 | results folder | runs | harness commit | answer step |
 |---|---|---|---|
@@ -31,8 +34,11 @@ versions, hyphen vs space in team names, an answer written on the line below a b
 answer is the `ANSWER:` line's paragraph (plus the paragraph below a line that ends in a
 colon), so tool output echoed further down no longer counts; paths and file names are not
 read as answers; `6` no longer matches inside `15.6`; more wrong answers are forbidden for
-t04 and t07; t05 accepts `PostgreSQL`. Five replies the rules still get wrong carry a hand
-verdict with its reason (`adjudications.json`, listed in each `summary.md`). The fixes
+t04 and t07; t05 accepts `PostgreSQL`. Seven 1.2B replies carry a hand verdict of wrong,
+with its reason (`adjudications.json`, listed in each `summary.md`): five the rules miss
+(they hedge, contradict themselves or misattribute a fact), and two that the new
+path-stripping and paragraph rules let through where the old scorer had caught them. One
+hybrid run is also marked not passed because its evidence was contaminated (below). The fixes
 apply to every mode alike and moved only the 1.2B rows; the rescored column is the one to
 quote.
 
@@ -41,7 +47,7 @@ quote.
 | qwen3.5 9B | loop | 50 | 46 | 49 | **98%** | 90–100% | 98% | 14.1 | 16.0 s |
 | qwen3.5 9B | phased | 50 | 43 | 46 | **92%** | 81–97% | 98% | 5.1 | 18.0 s |
 | lfm2 1.2B | loop | 50 | 0 | 0 | **0%** | 0–7% | 0% | 0.1 | 0.9 s |
-| lfm2 1.2B | phased | 50 | 16 | 11 | **22%** | 13–35% | 44% | 5.1 | 2.9 s |
+| lfm2 1.2B | phased | 50 | 16 | 10 | **20%** | 11–33% | 44% | 5.1 | 2.9 s |
 
 Phased subagent statuses from the collection store (255 calls per model):
 
@@ -78,16 +84,17 @@ self-test; no real model has been run with them yet.
   out the `ANSWER:` line and 1 miscounted error lines.
 - **The 1.2B model only works when code owns the plan.** In the open loop it never got
   started: in 44 of 50 runs it made no tool call, and in most of those it replied that it
-  had no tool for the job and asked for the files instead; in the other 6 it made one call
-  and then invented facts (port 8080, version 1.2.3). A saved raw stream of one such run
+  had no tool for the job and asked for the files instead; in 5 of the other 6 it made one
+  call and then invented facts (port 8080, version 1.2.3), and in 1 it declined. A saved raw stream of one such run
   (t01, at `fe55299`) shows one plain-text reply that ends normally, with no tool call
   attempted and nothing hidden in a reasoning field, so this is the model's behaviour, not
-  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 11 of
+  a serving fault. Given the same tasks as prescribed calls, it went from 0 of 50 to 10 of
   50. That is the README's claim, measured for this model.
-- **But 22% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
-  prescribed calls came back `done` (though nearly all of them really ran; see the re-run
-  below). Most misses are in the answer step itself: sums and counts done wrong (8081 +
-  8085 given as 8024) and the wrong item picked.
+- **But 20% is far from "succeeds almost every time".** Only 38% of the 1.2B model's
+  prescribed calls came back `done`, and this run's answer step was told to drop every
+  other result, so its misses mix missing evidence with wrong reasoning: sums and counts
+  done wrong (8081 + 8085 given as 8024) and the wrong item picked. The re-run below
+  separates the two.
 - **The talk's figures are not reproduced.** These tasks are 5–6 steps, not 120, and the
   9B model barely needed help. The claim's effect shows up at 1.2B, not at 9B.
 
@@ -107,13 +114,13 @@ collection store, and a plain `no output` marker for the rest.
 
 | model | mode | answer step | n | correct | rate | 95% CI | lenient |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 11 | 22% | 13–35% | 44% |
-| lfm2 1.2B | phased | 2 | 50 | 15 | **30%** | 19–44% | 38% |
+| lfm2 1.2B | phased | 1 (as above, rescored) | 50 | 10 | 20% | 11–33% | 44% |
+| lfm2 1.2B | phased | 2 | 50 | 14 | **28%** | 17–42% | 38% |
 
 With the fix, 254 of 255 prescribed calls handed real tool output to the answer step, so
 most `abort` and `unknown` statuses were the model misreporting a call that returned
 output. Whether each call used the prescribed arguments was not checked in these runs, and
-the t10 runs in the hybrid below suggest some did not. The score rose from 22% to 30%,
+the hybrid's worker results below show some did not. The score rose from 20% to 28%,
 inside both intervals. So the 1.2B model's main limit in phased mode is the answer step,
 reasoning over the five results (sums, counts, picking the right item; t01, t03, t05 and
 t06 stayed at 0 of 5), more than getting output from the calls. Results: `results/2026-12-21-lfm2-1.2b-answer2/`.
@@ -130,33 +137,34 @@ unknown and tells the answer step never to read it as zero (`--answer-pass <dir>
 
 | workers | answer step | n | correct | rate | 95% CI | lenient | mean wall |
 |---|---|---|---|---|---|---|---|
-| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 15 | 30% | 19–44% | 38% | 2.1 s |
-| lfm2 1.2B | qwen3.5 9B, step 2 | 50 | 42 | **84%** | 71–92% | 96% | 7.2 s |
-| lfm2 1.2B (same results) | qwen3.5 9B, step 3 | 50 | 45 | 90% | 79–96% | 96% | 7.7 s |
+| lfm2 1.2B | lfm2 1.2B, step 2 | 50 | 14 | 28% | 17–42% | 38% | 2.1 s |
+| lfm2 1.2B | qwen3.5 9B, step 2 | 50 | 41 | **82%** | 69–90% | 96% | 7.2 s |
+| lfm2 1.2B (same results) | qwen3.5 9B, step 3 | 50 | 44 | 88% | 76–94% | 96% | 7.7 s |
 | qwen3.5 9B | qwen3.5 9B, step 1 | 50 | 46 | 92% | 81–97% | 98% | 18.0 s |
 
 This supports the split: the 1.2B model makes the calls, a bigger model (or code) does the
-reasoning. Swapping only the answer step took the 1.2B pipeline from 30% to 84%, level
+reasoning. Swapping only the answer step took the 1.2B pipeline from 28% to 82%, level
 with the all-9B phased run within the intervals, at about 40% of its wall time (7.2 s
 against 18.0 s, not counting the model swaps between the two passes).
 
 The rows are not like for like, so read the gaps with care. The 1.2B-only row and the
 hybrid ran on different worker results. The all-9B row is from the earlier harness
-(answer step 1, `b13e7b5`) with its own workers. The 90% row answers the hybrid's own
+(answer step 1, `b13e7b5`) with its own workers. The 88% row answers the hybrid's own
 worker results again; its 3 extra passes are format slips that did not recur, which is
-run-to-run variance, not an effect of step 3 (see below). Quote 84%.
+run-to-run variance, not an effect of step 3 (see below). Quote 82%.
 
 The misses, from reading each reply and the evidence its answer step was given:
 
-- **Answer step 2, 8 misses.** 3 right answers with no `ANSWER:` line (t05 r4, t08 r3,
+- **Answer step 2, 9 misses.** t02 r3 is not counted as a pass: its evidence was
+  contaminated (see below), though the 9B's answer was right. 3 right answers with no `ANSWER:` line (t05 r4, t08 r3,
   t08 r5), the 9B's format slip at the same 3-in-50 rate as its own phased run. 2 where
   the worker's `grep` for `ERROR E402` carried no output (t05 r1, r3) and the answer step
   read the gap as zero matches. 3 where the worker's `grep` for `- db` returned "No matches
   found" (t10 r2, r3, r4), so the answer step called `cache` and `queue` a tie. The
   prescribed call matches three files every time it runs as written, so the worker most
   likely changed its arguments; the per-run stores, not shared, would show how. Checking a
-  worker's arguments against the prescribed ones is issue #3.
-- **Answer step 3, 5 misses, on the same worker results.** The 3 t10 runs miss for the same
+  worker's arguments against the prescribed ones is issue #3, and the harness now does it.
+- **Answer step 3, 6 misses, on the same worker results**, t02 r3 included. The 3 t10 runs miss for the same
   reason (that `grep` did return output, just the wrong output). The 2 t05 runs no longer
   say zero, but neither says unknown: one asked the user to run `grep`, and one wrote a
   sixth tool call of its own with made-up output and answered 12. The 3 runs it gained
@@ -165,18 +173,35 @@ The misses, from reading each reply and the evidence its answer step was given:
   invent the missing evidence. A missing result is better handled in code, which is why
   the harness now re-runs a step that came back empty (`--retry-empty`).
 
+So with the 9B answering, most misses trace back to worker calls, not to the answer step.
+Reading the saved worker outputs, at least 9 of the 255 cannot have come from the
+prescribed arguments (t02 call 1 in r2, r3 and r4; t06 call 3 in r3 and r5; t06 call 4 in
+r1; t10 call 2 in r2, r3 and r4), besides the steps with no output.
+
 Results: `results/2026-12-21-hybrid/` (`runs.workers.jsonl` is the first pass alone) and
 `results/2026-12-21-hybrid-answer3/`.
 
-### One reply that repeats another task's reply
+### A worker that searched outside the fixture
 
-In the first 1.2B phased run, t02 r3's reply is t07 r2's reply from ten runs earlier,
-word for word apart from formatting: it answers the queue question, not the port 8090
-question. It was scored wrong, so no score is inflated. Each answer prompt is built from
-its own task's question and a store made fresh for that run, so the harness is the less
-likely source; a fault in the server's prompt cache is possible but unproven, because that
-run kept no streams. It is the only such pair in the 350 replies here. `summarize.mjs` now
-lists any reply that repeats another task's reply, so a repeat would show up.
+The fixture sat inside the repository, and nothing kept a worker's call inside it. In the
+hybrid, the worker for t02 r3's first step (`grep "port: 8090"` in `services`) searched
+the repository instead and returned matching lines from `bench/tasks.json` and from the
+1.2B run's results file, including earlier replies. That went into the 9B's answer
+prompt; the run is marked not passed.
+
+The same thing most likely explains a reply in the first 1.2B phased run: t02 r3's reply
+is t07 r2's reply from five phased runs earlier, word for word apart from formatting. That
+run's grep for `port: 8090` ended `unknown`, step 1 still put its output in the prompt,
+and t07 r2's reply, which contains `port: 8090`, was already in the results file being
+written. It was scored wrong, so no score is inflated. No streams were kept, so this is
+inferred, not shown. Of the 350 replies here it is the only one that repeats another
+task's reply.
+
+The harness now runs every model in a copy of the fixture in its own temporary folder,
+counts any call whose path points outside it (`calls outside fixture` in the summary),
+and, from answer step 2 on, drops a worker's output from a call with other arguments.
+`summarize.mjs` lists any reply over 90 characters that repeats another task's reply in
+the same results folder.
 
 ### Not measured
 
@@ -189,8 +214,9 @@ lists any reply that repeats another task's reply, so a repeat would show up.
   so little change is expected).
 - Any run with `--retry-empty` on or with the argument check, and the coaching hints in
   issue #4.
-- Whether a worker in these runs called its tool with other arguments than prescribed
-  (the check came later; the per-run stores and streams were not kept).
+- How often workers in these runs called their tool with other arguments than prescribed,
+  beyond what the hybrid's saved outputs show (the check came later; the per-run stores
+  and streams were not kept).
 - Tasks longer than 6 steps.
 
 ## Harness self-test (not model results)

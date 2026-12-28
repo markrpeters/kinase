@@ -27,6 +27,9 @@ reset
 # hybrid: flaky workers, oracle answer step (phased only)
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --retry-empty 0 --out "$TMP/hybrid" > "$TMP/hybrid.log"
 reset
+# the oracle's worker evidence, to check every flaky step's evidence against
+node bench/run.mjs --models mock/oracle --modes phased --reps 1 --answer-step 2 --defer-answer --out "$TMP/oracle-workers" > "$TMP/oracle.log"
+reset
 # the same hybrid in two passes (workers first, then every answer step), for one-model servers
 node bench/run.mjs --models mock/flaky --answer-model mock/oracle --modes phased --reps 1 --answer-step 2 --defer-answer --out "$TMP/twopass" > "$TMP/twopass.log"
 node bench/run.mjs --answer-pass "$TMP/twopass" >> "$TMP/twopass.log"
@@ -41,6 +44,7 @@ for (const mode of ["loop", "phased"]) {
   if (!o.length || !o.every((r) => r.correct)) fails.push(`oracle ${mode}: ${o.filter((r) => r.correct).length}/${o.length} correct, want all`);
 }
 const fp = of("mock/flaky", "phased");
+const op = of("mock/oracle", "phased");
 const sum = (k) => fp.reduce((a, r) => a + (r.phased?.[k] ?? 0), 0);
 if (sum("no_call") === 0) fails.push("flaky phased: no no_call recorded in the store");
 if (sum("abort") === 0) fails.push("flaky phased: no abort recorded in the store");
@@ -55,7 +59,8 @@ if (sum("steps_mismatched") === 0) fails.push("flaky phased: no call with wrong 
 const want = sum("done") + sum("unknown") - sum("steps_mismatched") + recovered;
 if (kept !== want) fails.push(`flaky phased: answer step kept ${kept} outputs, want done + unknown - mismatched + recovered = ${want}`);
 if (sum("unaligned") !== 0) fails.push("flaky phased: worker streams and store records did not pair up");
-const op = of("mock/oracle", "phased");
+if (sum("fixture_escapes") === 0) fails.push("flaky phased: no call outside the fixture was counted");
+if (op.some((r) => r.phased?.fixture_escapes !== 0 || r.phased?.steps_mismatched !== 0)) fails.push("oracle phased: a prescribed call was counted as wrong or outside the fixture");
 if (op.some((r) => r.phased?.steps_with_output !== r.steps)) fails.push("oracle phased: answer step did not keep every step's output");
 const fl = of("mock/flaky", "loop");
 if (fl.every((r) => r.correct)) fails.push("flaky loop: every run scored correct; planted failures were not caught");
@@ -85,6 +90,21 @@ const tp = require("node:fs").readFileSync(process.argv[2].replace("/out/runs.js
   }
   if (checked === 0) fails.push("evidence check: no read output found in the saved answer prompts");
   if (wrong) fails.push(`evidence check: ${wrong} of ${checked} read steps carry output that is not their file`);
+  // every step, read, grep or ls: a flaky step's output block must equal the oracle's
+  const block = (prompt, i) => (prompt.split(/\n(?=### call \d+: )/).find((x) => x.startsWith(`### call ${i + 1}: `)) ?? "").replace(/\n\nAnswer the question\.$/, "");
+  const oracle = new Map(fs.readFileSync(process.argv[2].replace("/out/runs.jsonl", "/oracle-workers/runs.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse).map((r) => [r.task, r.phased.pending.prompt]));
+  let all = 0, off = 0;
+  for (const r of workers) {
+    tasks.get(r.task).steps.forEach((st, i) => {
+      const b = block(r.phased.pending.prompt, i);
+      if (!b.includes("[output]\n")) return;
+      all++;
+      // grep lists matches in no fixed order, so compare the lines as a set
+      const lines = (x) => x.split("\n").map((l) => l.trimEnd()).filter(Boolean).sort().join("\n");
+      if (lines(b) !== lines(block(oracle.get(r.task), i))) off++;
+    });
+  }
+  if (all === 0 || off) fails.push(`evidence check: ${off} of ${all} steps with output differ from the oracle's evidence for that step`);
 }
 if (tp.length !== 10 || tp.some((r) => r.outcome !== "ok" || r.phased?.pending || r.phased?.answer_pass !== "deferred")) fails.push("two-pass: not every answer step ran in the second pass");
 if (!tp.every((r) => r.correct && r.phased?.answer_model === "mock/oracle")) fails.push(`two-pass: ${tp.filter((r) => r.correct).length}/${tp.length} correct with the oracle answering, want all`);

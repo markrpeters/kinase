@@ -7,15 +7,15 @@
 
 ### Phased mode: subagent statuses from the collection store
 
-| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| llamacpp/qwen3.5_9b-UD-Q4_K_XL | phased | 255 | 99% | 0% | 0% | 0% | 1% | 0% | 48/50 | 44/48 | 0 / 0 |
+| model | mode | subagent calls | done | no_call | abort | tool_error | unknown | error / seam | runs with every step done | correct when every step done | steps retried / recovered | steps with wrong arguments | calls outside fixture |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| llamacpp/qwen3.5_9b-UD-Q4_K_XL | phased | 255 | 99% | 0% | 0% | 0% | 1% | 0% | 48/50 | 44/48 | 0 / 0 | not checked | not checked |
 
 ### Loop mode: how runs ended
 
-| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error |
-|---|---|---|---|---|---|---|
-| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 50 | 49 | 1 | 0 | 0 | 0 |
+| model | n | answered, correct | answered, wrong | no ANSWER line | zero tool calls | timeout / error | calls outside fixture |
+|---|---|---|---|---|---|---|---|
+| llamacpp/qwen3.5_9b-UD-Q4_K_XL | 50 | 49 | 1 | 0 | 0 | 0 | not checked |
 
 ### Per task (correct / n)
 

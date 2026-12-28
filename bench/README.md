@@ -99,7 +99,9 @@ with `--defer-answer` (workers only; each answer prompt is stored), then load th
 model and run `node bench/run.mjs --answer-pass <out dir>`, which runs and scores every
 pending answer step and keeps the workers-only file as `runs.workers.jsonl` (written once,
 never overwritten). `runs.jsonl` holds one record per run, including the final reply, so
-every score can be re-checked by hand. One `--out` folder holds one run: the harness
+every score can be re-checked by hand. Models work in a copy of `fixture/` in a fresh temporary folder, so nothing of the
+benchmark (tasks, answers, earlier results) sits around it; the summary counts any tool
+call whose path still points outside it. One `--out` folder holds one run: the harness
 refuses a folder that already has `runs.jsonl`. `meta.json` records the settings and the
 git commit (and whether the tree had other changes); an answer pass writes its own meta.
 
